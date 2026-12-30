@@ -4,7 +4,7 @@ use macroquad::prelude::*;
 mod network;
 
 use network::{Event as NetworkEvent, PeerAction, RemoteMove, Session as NetworkSession, PORT};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, fs, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
@@ -608,19 +608,172 @@ fn minimax(game: &Game, depth: u8, mut alpha: i32, mut beta: i32, perspective: S
     }
 }
 
-fn choose_bot_move(game: &Game, side: Side) -> Option<Move> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Difficulty {
+    Easy,
+    Medium,
+    Hard,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PlayerRating {
+    elo: i32,
+    wins: u32,
+    draws: u32,
+    losses: u32,
+}
+
+impl PlayerRating {
+    fn new() -> Self {
+        Self {
+            elo: 1000,
+            ..Self::default()
+        }
+    }
+
+    fn record(&mut self, opponent_elo: i32, score: f64) {
+        let expected = 1.0 / (1.0 + 10_f64.powf((opponent_elo - self.elo) as f64 / 400.0));
+        self.elo = (self.elo as f64 + 32.0 * (score - expected)).round() as i32;
+        match score {
+            value if value > 0.5 => self.wins += 1,
+            value if value < 0.5 => self.losses += 1,
+            _ => self.draws += 1,
+        }
+    }
+
+    fn path() -> std::io::Result<PathBuf> {
+        if cfg!(target_os = "windows") {
+            let root = std::env::var_os("APPDATA").ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "APPDATA is not set")
+            })?;
+            Ok(PathBuf::from(root).join("RustChess").join("rating.txt"))
+        } else {
+            let root = std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+                })
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no user data directory found",
+                    )
+                })?;
+            Ok(root.join("rust-chess").join("rating.txt"))
+        }
+    }
+
+    fn load() -> std::io::Result<Self> {
+        let path = Self::path()?;
+        let contents = match fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::new()),
+            Err(error) => return Err(error),
+        };
+        let values: Vec<_> = contents.lines().collect();
+        if values.len() != 4 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "saved rating file has an invalid format",
+            ));
+        }
+        let parse_i32 = |value: &str| {
+            value.parse().map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "saved rating is invalid")
+            })
+        };
+        let parse_count = |value: &str| {
+            value.parse().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "saved game count is invalid",
+                )
+            })
+        };
+        Ok(Self {
+            elo: parse_i32(values[0])?,
+            wins: parse_count(values[1])?,
+            draws: parse_count(values[2])?,
+            losses: parse_count(values[3])?,
+        })
+    }
+
+    fn save(self) -> std::io::Result<()> {
+        let path = Self::path()?;
+        let parent = path.parent().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "rating path has no parent",
+            )
+        })?;
+        fs::create_dir_all(parent)?;
+        fs::write(
+            path,
+            format!(
+                "{}\n{}\n{}\n{}\n",
+                self.elo, self.wins, self.draws, self.losses
+            ),
+        )
+    }
+}
+
+impl Difficulty {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Easy => "Beginner",
+            Self::Medium => "Club player",
+            Self::Hard => "Expert",
+        }
+    }
+
+    fn elo(self) -> i32 {
+        match self {
+            Self::Easy => 650,
+            Self::Medium => 1100,
+            Self::Hard => 1600,
+        }
+    }
+
+    fn depth(self) -> u8 {
+        match self {
+            Self::Easy => 0,
+            Self::Medium => 2,
+            Self::Hard => 3,
+        }
+    }
+}
+
+fn choose_bot_move_at(game: &Game, side: Side, depth: u8) -> Option<Move> {
     if game.turn != side {
         return None;
     }
     let mut moves = game.legal_moves();
+    if moves.is_empty() {
+        return None;
+    }
     moves.sort_by_key(|mv| std::cmp::Reverse(move_order(game, *mv)));
+    if depth == 0 {
+        let board_key = game
+            .board
+            .iter()
+            .flatten()
+            .fold(game.halfmove as usize, |key, piece| {
+                let piece_key = piece.map_or(0, |piece| {
+                    let side_key = if piece.side == Side::White { 1 } else { 7 };
+                    (piece.kind as usize + 1) * side_key
+                });
+                key.wrapping_mul(31).wrapping_add(piece_key)
+            });
+        return moves.get(board_key % moves.len()).copied();
+    }
+
     let mut best_move = None;
     let mut best_score = i32::MIN;
     let mut alpha = i32::MIN;
     for mv in moves {
         let mut next = game.clone();
         next.apply_move(mv);
-        let score = minimax(&next, 2, alpha, i32::MAX, side);
+        let score = minimax(&next, depth, alpha, i32::MAX, side);
         if score > best_score {
             best_score = score;
             best_move = Some(mv);
@@ -1020,6 +1173,7 @@ enum GameMode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Mode,
+    Difficulty,
     BotSide,
     JoinAddress,
     Game,
@@ -1027,23 +1181,95 @@ enum Screen {
 
 fn draw_mode_selection() -> Option<GameMode> {
     clear_background(BG);
-    draw_text("RUST CHESS", 350.0, 112.0, 44.0, TEXT);
-    draw_text("Pick a game mode", 425.0, 151.0, 19.0, MUTED);
-    draw_rectangle(300.0, 205.0, 460.0, 372.0, PANEL);
-    if draw_button("PLAY AGAINST BOT", 355.0, 245.0, 350.0, 58.0, true) {
+    draw_text("RUST CHESS", 350.0, 105.0, 44.0, TEXT);
+    draw_text(
+        "A little strategy goes a long way.",
+        365.0,
+        145.0,
+        19.0,
+        MUTED,
+    );
+    draw_rectangle(250.0, 185.0, 560.0, 425.0, PANEL);
+    draw_text("CHOOSE YOUR GAME", 420.0, 225.0, 17.0, ACCENT);
+    if draw_button("PLAY AGAINST BOT", 310.0, 255.0, 440.0, 62.0, true) {
         return Some(GameMode::Bot);
     }
-    if draw_button("HOST WITH PORTHOLE", 355.0, 330.0, 350.0, 58.0, false) {
+    draw_text(
+        "Three strengths · Elo · move hints",
+        386.0,
+        340.0,
+        15.0,
+        MUTED,
+    );
+    if draw_button("HOST WITH PORTHOLE", 310.0, 378.0, 440.0, 58.0, false) {
         return Some(GameMode::Host);
     }
-    if draw_button("JOIN WITH PORTHOLE", 355.0, 415.0, 350.0, 58.0, false) {
+    if draw_button("JOIN WITH PORTHOLE", 310.0, 455.0, 440.0, 58.0, false) {
         return Some(GameMode::Join);
     }
     draw_text(
-        "For online games, Porthole forwards TCP port 7777.",
-        338.0,
-        530.0,
+        "Play locally with a friend or connect through Porthole.",
+        340.0,
+        560.0,
         16.0,
+        MUTED,
+    );
+    None
+}
+
+fn draw_difficulty_selection(rating: PlayerRating) -> Option<Difficulty> {
+    clear_background(BG);
+    draw_text("CHOOSE YOUR OPPONENT", 310.0, 117.0, 34.0, TEXT);
+    draw_text(
+        &format!("Your rating  {} ELO", rating.elo),
+        432.0,
+        157.0,
+        18.0,
+        ACCENT,
+    );
+    draw_rectangle(235.0, 195.0, 590.0, 395.0, PANEL);
+    let options = [
+        (
+            Difficulty::Easy,
+            "CASUAL",
+            "A relaxed game to learn.",
+            Color::new(0.35, 0.70, 0.55, 1.0),
+        ),
+        (
+            Difficulty::Medium,
+            "CLUB",
+            "Looks ahead and punishes mistakes.",
+            Color::new(0.82, 0.65, 0.32, 1.0),
+        ),
+        (
+            Difficulty::Hard,
+            "EXPERT",
+            "Deeper search. No easy gifts.",
+            Color::new(0.80, 0.40, 0.38, 1.0),
+        ),
+    ];
+    for (index, (difficulty, title, description, color)) in options.into_iter().enumerate() {
+        let y = 225.0 + index as f32 * 112.0;
+        draw_rectangle(265.0, y, 530.0, 92.0, Color::new(0.13, 0.17, 0.23, 1.0));
+        draw_circle(297.0, y + 31.0, 8.0, color);
+        draw_text(title, 319.0, y + 37.0, 20.0, TEXT);
+        draw_text(description, 319.0, y + 64.0, 15.0, MUTED);
+        draw_text(
+            &format!("~{} ELO", difficulty.elo()),
+            668.0,
+            y + 39.0,
+            18.0,
+            color,
+        );
+        if button_clicked(265.0, y, 530.0, 92.0) {
+            return Some(difficulty);
+        }
+    }
+    draw_text(
+        "Ratings are approximate bot strengths. Your ELO updates after each game.",
+        286.0,
+        632.0,
+        15.0,
         MUTED,
     );
     None
@@ -1207,9 +1433,13 @@ struct GameView<'a> {
     flipped: bool,
     player_side: Side,
     mode: GameMode,
+    difficulty: Difficulty,
+    rating: PlayerRating,
     connected: bool,
     network_note: &'a str,
+    rating_notice: &'a str,
     animation: Option<MoveAnimation>,
+    hint: Option<Move>,
 }
 
 fn draw_game(game: &Game, view: GameView<'_>) {
@@ -1219,9 +1449,13 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         flipped,
         player_side,
         mode,
+        difficulty,
+        rating,
         connected,
         network_note,
+        rating_notice,
         animation,
+        hint,
     } = view;
     clear_background(BG);
     draw_text("RUST CHESS", 42.0, 52.0, 32.0, TEXT);
@@ -1296,6 +1530,15 @@ fn draw_game(game: &Game, view: GameView<'_>) {
                     CELL - 4.0,
                     CELL - 4.0,
                     Color::new(0.34, 0.82, 0.66, 0.52),
+                );
+            }
+            if hint.is_some_and(|mv| mv.from == (x, y) || mv.to == (x, y)) {
+                draw_rectangle(
+                    px + 3.0,
+                    py + 3.0,
+                    CELL - 6.0,
+                    CELL - 6.0,
+                    Color::new(0.24, 0.67, 0.94, 0.32),
                 );
             }
             if legal_targets.contains(&(x, y)) {
@@ -1384,40 +1627,68 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         1.0,
         Color::new(0.22, 0.27, 0.34, 1.0),
     );
-    draw_text("HOW TO PLAY", side_x + 24.0, BOARD_Y + 168.0, 15.0, ACCENT);
+    if mode == GameMode::Bot {
+        draw_text(
+            &format!("{}  ·  ~{} ELO", difficulty.label(), difficulty.elo()),
+            side_x + 24.0,
+            BOARD_Y + 168.0,
+            17.0,
+            ACCENT,
+        );
+        draw_text(
+            &format!("YOUR ELO  {}", rating.elo),
+            side_x + 24.0,
+            BOARD_Y + 198.0,
+            16.0,
+            TEXT,
+        );
+        draw_text(
+            &format!(
+                "{} wins  ·  {} draws  ·  {} losses",
+                rating.wins, rating.draws, rating.losses
+            ),
+            side_x + 24.0,
+            BOARD_Y + 224.0,
+            13.0,
+            MUTED,
+        );
+        if !rating_notice.is_empty() {
+            draw_text(rating_notice, side_x + 24.0, BOARD_Y + 247.0, 12.0, MUTED);
+        }
+    } else {
+        draw_text("ONLINE MATCH", side_x + 24.0, BOARD_Y + 168.0, 17.0, ACCENT);
+        draw_text(
+            "Host: White  ·  Guest: Black",
+            side_x + 24.0,
+            BOARD_Y + 198.0,
+            14.0,
+            MUTED,
+        );
+        draw_text(network_note, side_x + 24.0, BOARD_Y + 224.0, 13.0, MUTED);
+    }
+    draw_text("QUICK HELP", side_x + 24.0, BOARD_Y + 267.0, 15.0, ACCENT);
     draw_text(
-        "Click a piece, then its",
+        "Pick a piece, then a",
         side_x + 24.0,
-        BOARD_Y + 203.0,
-        17.0,
+        BOARD_Y + 295.0,
+        16.0,
         TEXT,
     );
     draw_text(
-        "destination square.",
+        "highlighted destination.",
         side_x + 24.0,
-        BOARD_Y + 228.0,
-        17.0,
+        BOARD_Y + 318.0,
+        16.0,
         TEXT,
     );
     draw_text(
-        "Legal moves are highlighted.",
+        "HINT suggests a strong move.",
         side_x + 24.0,
-        BOARD_Y + 265.0,
-        15.0,
-        MUTED,
-    );
-    draw_text(
-        if mode == GameMode::Bot {
-            "Pawn promotion defaults to queen."
-        } else {
-            network_note
-        },
-        side_x + 24.0,
-        BOARD_Y + 290.0,
+        BOARD_Y + 345.0,
         14.0,
         MUTED,
     );
-    let controls_y = BOARD_Y + 330.0;
+    let controls_y = BOARD_Y + 395.0;
     let _ = draw_button("NEW GAME", side_x + 24.0, controls_y, 266.0, 44.0, true);
     let _ = draw_button(
         "FLIP BOARD",
@@ -1435,13 +1706,36 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         42.0,
         false,
     );
+    let _ = draw_button(
+        if hint.is_some() { "CLEAR HINT" } else { "HINT" },
+        side_x + 24.0,
+        controls_y + 110.0,
+        266.0,
+        40.0,
+        false,
+    );
     draw_text(
-        "Esc  Quit     R  Restart     F  Flip     U  Undo",
+        "Esc Quit    R Restart    F Flip    U Undo    H Hint",
         42.0,
         768.0,
         14.0,
         MUTED,
     );
+    if let Some(hint) = hint {
+        draw_text(
+            &format!(
+                "Suggested: {}{} → {}{}",
+                (b'a' + hint.from.0 as u8) as char,
+                hint.from.1 + 1,
+                (b'a' + hint.to.0 as u8) as char,
+                hint.to.1 + 1
+            ),
+            625.0,
+            768.0,
+            14.0,
+            ACCENT,
+        );
+    }
 }
 
 #[macroquad::main(window_conf)]
@@ -1452,7 +1746,17 @@ async fn main() {
     let mut flipped = false;
     let mut screen = Screen::Mode;
     let mut mode = GameMode::Bot;
+    let mut difficulty = Difficulty::Medium;
     let mut player_side = Side::White;
+    let (mut rating, mut rating_notice) = match PlayerRating::load() {
+        Ok(rating) => (rating, String::new()),
+        Err(error) => (
+            PlayerRating::new(),
+            format!("Could not load saved ELO: {error}"),
+        ),
+    };
+    let mut rating_recorded = false;
+    let mut hint = None;
     let mut join_address = String::new();
     let mut join_message = String::new();
     let mut join_focused = true;
@@ -1476,7 +1780,7 @@ async fn main() {
                 network_connected = false;
                 network_note.clear();
                 match mode {
-                    GameMode::Bot => screen = Screen::BotSide,
+                    GameMode::Bot => screen = Screen::Difficulty,
                     GameMode::Host => {
                         player_side = Side::White;
                         network = Some(NetworkSession::host());
@@ -1498,6 +1802,18 @@ async fn main() {
             continue;
         }
 
+        if screen == Screen::Difficulty {
+            if let Some(selected_difficulty) = draw_difficulty_selection(rating) {
+                difficulty = selected_difficulty;
+                screen = Screen::BotSide;
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                screen = Screen::Mode;
+            }
+            next_frame().await;
+            continue;
+        }
+
         if screen == Screen::BotSide {
             if let Some(side) = draw_side_selection() {
                 player_side = side;
@@ -1506,6 +1822,8 @@ async fn main() {
                 last_move = None;
                 history.clear();
                 animation = None;
+                hint = None;
+                rating_recorded = false;
                 screen = Screen::Game;
             }
             if is_key_pressed(KeyCode::Escape) {
@@ -1530,6 +1848,8 @@ async fn main() {
                         history.clear();
                         last_move = None;
                         animation = None;
+                        hint = None;
+                        rating_recorded = false;
                         pending_network_actions.clear();
                         screen = Screen::Game;
                     }
@@ -1595,6 +1915,7 @@ async fn main() {
                             game.apply_move(mv);
                             last_move = Some(mv);
                             selected = None;
+                            hint = None;
                         } else {
                             network_note = "Opponent sent an illegal move".to_owned();
                         }
@@ -1608,6 +1929,7 @@ async fn main() {
                         selected = None;
                         last_move = None;
                         animation = None;
+                        hint = None;
                     }
                     PeerAction::Undo if network_connected && history.len() >= 2 => {
                         for _ in 0..2 {
@@ -1616,6 +1938,7 @@ async fn main() {
                             }
                         }
                         selected = None;
+                        hint = None;
                     }
                     PeerAction::NewGame | PeerAction::Undo => {}
                 }
@@ -1624,20 +1947,40 @@ async fn main() {
 
         let (_, ended) = game_status(&game);
         if mode == GameMode::Bot && animation.is_none() && !ended && game.turn != player_side {
-            if let Some(mv) = choose_bot_move(&game, game.turn) {
+            if let Some(mv) = choose_bot_move_at(&game, game.turn, difficulty.depth()) {
                 history.push((game.clone(), last_move));
                 animation = Some(make_animation(&game, mv));
                 game.apply_move(mv);
                 last_move = Some(mv);
                 selected = None;
+                hint = None;
             }
         }
 
+        if mode == GameMode::Bot && ended && !rating_recorded {
+            let (result, _) = game_status(&game);
+            let score = if result.starts_with("Draw") {
+                0.5
+            } else if game.turn != player_side {
+                1.0
+            } else {
+                0.0
+            };
+            let previous_elo = rating.elo;
+            rating.record(difficulty.elo(), score);
+            rating_recorded = true;
+            rating_notice = match rating.save() {
+                Ok(()) => format!("ELO {previous_elo} → {}", rating.elo),
+                Err(error) => format!("Could not save ELO: {error}"),
+            };
+        }
+
         let side_x = BOARD_X + BOARD_SIZE + 42.0;
-        let controls_y = BOARD_Y + 330.0;
+        let controls_y = BOARD_Y + 395.0;
         let new_game_clicked = button_clicked(side_x + 24.0, controls_y, 266.0, 44.0);
         let flip_clicked = button_clicked(side_x + 24.0, controls_y + 58.0, 126.0, 42.0);
         let undo_clicked = button_clicked(side_x + 164.0, controls_y + 58.0, 126.0, 42.0);
+        let hint_clicked = button_clicked(side_x + 24.0, controls_y + 110.0, 266.0, 40.0);
 
         if new_game_clicked || is_key_pressed(KeyCode::R) {
             game = Game::new();
@@ -1645,6 +1988,8 @@ async fn main() {
             last_move = None;
             history.clear();
             animation = None;
+            hint = None;
+            rating_recorded = false;
             pending_network_actions.clear();
             if network_connected {
                 send_network_action(
@@ -1658,6 +2003,17 @@ async fn main() {
         if flip_clicked || is_key_pressed(KeyCode::F) {
             flipped = !flipped;
         }
+        if (hint_clicked || is_key_pressed(KeyCode::H))
+            && animation.is_none()
+            && !ended
+            && game.turn == player_side
+        {
+            hint = if hint.is_some() {
+                None
+            } else {
+                choose_bot_move_at(&game, player_side, difficulty.depth())
+            };
+        }
         if animation.is_none()
             && pending_network_actions.is_empty()
             && (undo_clicked || is_key_pressed(KeyCode::U))
@@ -1669,6 +2025,7 @@ async fn main() {
                 }
             }
             selected = None;
+            hint = None;
             if network_connected {
                 send_network_action(
                     network.as_ref(),
@@ -1704,6 +2061,7 @@ async fn main() {
                         game.apply_move(mv);
                         last_move = Some(mv);
                         selected = None;
+                        hint = None;
                         if network_connected {
                             send_network_action(
                                 network.as_ref(),
@@ -1737,9 +2095,13 @@ async fn main() {
                 flipped,
                 player_side,
                 mode,
+                difficulty,
+                rating,
                 connected: network_connected,
                 network_note: &network_note,
+                rating_notice: &rating_notice,
                 animation,
+                hint,
             },
         );
         next_frame().await;
@@ -1838,12 +2200,40 @@ mod tests {
     #[test]
     fn bot_chooses_a_legal_move_for_either_color() {
         let mut game = Game::new();
-        let white_move = choose_bot_move(&game, Side::White).unwrap();
+        let white_move =
+            choose_bot_move_at(&game, Side::White, Difficulty::Medium.depth()).unwrap();
         assert!(game.legal_moves().contains(&white_move));
 
         game.apply_move(white_move);
-        let black_move = choose_bot_move(&game, Side::Black).unwrap();
+        let black_move =
+            choose_bot_move_at(&game, Side::Black, Difficulty::Medium.depth()).unwrap();
         assert!(game.legal_moves().contains(&black_move));
+    }
+
+    #[test]
+    fn difficulty_levels_have_distinct_strengths_and_choose_legal_moves() {
+        assert!(Difficulty::Easy.elo() < Difficulty::Medium.elo());
+        assert!(Difficulty::Medium.elo() < Difficulty::Hard.elo());
+        assert!(Difficulty::Easy.depth() < Difficulty::Medium.depth());
+        assert!(Difficulty::Medium.depth() < Difficulty::Hard.depth());
+
+        let game = Game::new();
+        let move_ = choose_bot_move_at(&game, Side::White, Difficulty::Hard.depth()).unwrap();
+        assert!(game.legal_moves().contains(&move_));
+    }
+
+    #[test]
+    fn rating_moves_up_for_win_and_down_for_loss() {
+        let mut rating = PlayerRating::new();
+        rating.record(1000, 1.0);
+        assert_eq!(rating.elo, 1016);
+        assert_eq!(rating.wins, 1);
+        rating.record(1000, 0.0);
+        assert_eq!(rating.elo, 999);
+        assert_eq!(rating.losses, 1);
+        rating.record(1000, 0.5);
+        assert_eq!(rating.elo, 999);
+        assert_eq!(rating.draws, 1);
     }
 
     #[test]

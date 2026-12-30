@@ -1,8 +1,8 @@
 [package]
 name = "rust-chess"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
-description = "A complete terminal chess game written in Rust"
+description = "Graphical Rust chess with a bot and online play"
 
 [dependencies]
 macroquad = "0.4.16"

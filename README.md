@@ -4,8 +4,9 @@ A chess game with a graphical desktop interface and an opponent bot, built in Ru
 
 ## Features
 
-- Choose to play as White or Black against the computer
-- Bot searches ahead and evaluates captures, material, and board position
+- Three bot strengths, from a casual opponent to a deeper-search expert
+- Approximate bot ELO ratings and a personal rating that updates and saves after each finished bot game
+- Optional move hints highlighted on the board
 - Detailed hand-drawn 2D piece models (no letter symbols)
 - Smooth animated moves
 - Click-to-move board with legal-move highlights
@@ -20,7 +21,7 @@ A chess game with a graphical desktop interface and an opponent bot, built in Ru
 
 ## Controls
 
-In bot mode, choose your color when the game starts. Online games use White for the host and Black for the joining player. Click one of your pieces, then a highlighted destination. Use the buttons to start a new game, flip the board, or undo a turn. Keyboard shortcuts: `R` restart, `F` flip, `U` undo, `Esc` quit. Pawns promote to a queen.
+In bot mode, choose a strength and your color when the game starts. The personal Elo starts at 1000 and is saved in your user data folder. Click one of your pieces, then a highlighted destination. Choose **HINT** or press `H` to show a suggested move. Use the buttons to start a new game, flip the board, or undo a turn. Keyboard shortcuts: `R` restart, `F` flip, `U` undo, `H` hint, `Esc` quit. Pawns promote to a queen.
 
 ## Play through Porthole
 
