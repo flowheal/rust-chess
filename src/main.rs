@@ -2,8 +2,10 @@
 
 use macroquad::prelude::*;
 mod network;
+mod opening_book;
 
 use network::{Event as NetworkEvent, PeerAction, RemoteMove, Session as NetworkSession, PORT};
+use opening_book::{OpeningExplorer, OpeningState};
 use std::{collections::VecDeque, fs, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +44,24 @@ struct Move {
     from: (i32, i32),
     to: (i32, i32),
     promote: Option<Kind>,
+}
+
+impl Move {
+    fn uci(self) -> String {
+        let square = |(x, y): (i32, i32)| format!("{}{}", (b'a' + x as u8) as char, y + 1);
+        let mut uci = format!("{}{}", square(self.from), square(self.to));
+        if let Some(promotion) = self.promote {
+            let symbol = match promotion {
+                Kind::Queen => 'q',
+                Kind::Rook => 'r',
+                Kind::Bishop => 'b',
+                Kind::Knight => 'n',
+                _ => return uci,
+            };
+            uci.push(symbol);
+        }
+        uci
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +115,7 @@ struct Game {
     castle_black_k: bool,
     castle_black_q: bool,
     halfmove: u32,
+    fullmove: u32,
 }
 
 impl Game {
@@ -139,6 +160,7 @@ impl Game {
             castle_black_k: true,
             castle_black_q: true,
             halfmove: 0,
+            fullmove: 1,
         }
     }
 
@@ -152,6 +174,69 @@ impl Game {
         } else {
             None
         }
+    }
+
+    fn fen(&self) -> String {
+        let mut rows = Vec::with_capacity(8);
+        for y in (0..8).rev() {
+            let mut row = String::new();
+            let mut empty = 0;
+            for piece in &self.board[y] {
+                if let Some(piece) = piece {
+                    if empty > 0 {
+                        row.push(char::from(b'0' + empty));
+                        empty = 0;
+                    }
+                    let symbol = match piece.kind {
+                        Kind::King => 'k',
+                        Kind::Queen => 'q',
+                        Kind::Rook => 'r',
+                        Kind::Bishop => 'b',
+                        Kind::Knight => 'n',
+                        Kind::Pawn => 'p',
+                    };
+                    row.push(if piece.side == Side::White {
+                        symbol.to_ascii_uppercase()
+                    } else {
+                        symbol
+                    });
+                } else {
+                    empty += 1;
+                }
+            }
+            if empty > 0 {
+                row.push(char::from(b'0' + empty));
+            }
+            rows.push(row);
+        }
+
+        let castling = [
+            (self.castle_white_k, 'K'),
+            (self.castle_white_q, 'Q'),
+            (self.castle_black_k, 'k'),
+            (self.castle_black_q, 'q'),
+        ]
+        .into_iter()
+        .filter_map(|(available, right)| available.then_some(right))
+        .collect::<String>();
+        let castling = if castling.is_empty() {
+            "-".to_owned()
+        } else {
+            castling
+        };
+        let en_passant = self.en_passant.map_or_else(
+            || "-".to_owned(),
+            |(x, y)| format!("{}{}", (b'a' + x as u8) as char, y + 1),
+        );
+        format!(
+            "{} {} {} {} {} {}",
+            rows.join("/"),
+            if self.turn == Side::White { "w" } else { "b" },
+            castling,
+            en_passant,
+            self.halfmove,
+            self.fullmove
+        )
     }
 
     fn king_square(&self, side: Side) -> Option<(i32, i32)> {
@@ -520,6 +605,9 @@ impl Game {
         } else {
             self.halfmove + 1
         };
+        if self.turn == Side::Black {
+            self.fullmove = self.fullmove.saturating_add(1);
+        }
         self.turn = self.turn.opposite();
     }
 
@@ -1243,6 +1331,62 @@ fn tr<'a>(language: Language, english: &'a str) -> &'a str {
             "Aucun coup à analyser.",
             "Aún no hay jugadas para revisar.",
         ],
+        "ONLINE THEORY" => [
+            "ONLINE THEORY",
+            "ТЕОРИЯ ИЗ ИНТЕРНЕТА",
+            "オンライン定跡",
+            "THÉORIE EN LIGNE",
+            "TEORÍA EN LÍNEA",
+        ],
+        "Make a move to check theory online." => [
+            "Make a move to check theory online.",
+            "Сделайте ход, чтобы проверить его по базе дебютов.",
+            "指すとオンライン定跡を調べます。",
+            "Jouez un coup pour consulter la théorie en ligne.",
+            "Haz una jugada para consultar la teoría en línea.",
+        ],
+        "Checking the master opening database…" => [
+            "Checking the master opening database…",
+            "Проверяю базу партий мастеров…",
+            "マスター棋譜のデータベースを検索中…",
+            "Recherche dans la base des parties de maîtres…",
+            "Consultando la base de partidas de maestros…",
+        ],
+        "Opening theory lookup is limited to the first 20 moves." => [
+            "Opening theory lookup is limited to the first 20 moves.",
+            "Поиск дебютной теории выполняется только до 20-го хода.",
+            "定跡検索は最初の20手までです。",
+            "La recherche théorique est limitée aux 20 premiers coups.",
+            "La búsqueda de teoría se limita a las primeras 20 jugadas.",
+        ],
+        "No master-game theory was found for this move. That does not automatically make it a bad move." => [
+            "No master-game theory was found for this move. That does not automatically make it a bad move.",
+            "В базе партий мастеров нет теории для этой позиции. Это не значит, что ход плохой.",
+            "マスター棋譜に定跡は見つかりません。悪い手とは限りません。",
+            "Aucune théorie de maîtres trouvée pour ce coup. Cela ne signifie pas qu’il soit mauvais.",
+            "No se encontró teoría de maestros para esta jugada. Eso no significa que sea mala.",
+        ],
+        "This move reaches {opening} (ECO {eco}). Lichess records {games} master games from here; a common reply is {reply} ({reply_games} games). That established continuation is what makes it theory—not a guarantee it is best." => [
+            "This move reaches {opening} (ECO {eco}). Lichess records {games} master games from here; a common reply is {reply} ({reply_games} games). That established continuation is what makes it theory—not a guarantee it is best.",
+            "Этот ход приводит к позиции «{opening}» (ECO {eco}). В базе Lichess есть {games} партий мастеров из этой позиции; частый ответ — {reply} ({reply_games} партий). Это устоявшееся продолжение, но не гарантия лучшего хода.",
+            "この手で{opening}（ECO {eco}）になります。Lichessにはこの局面からのマスター棋譜が{games}局あり、よくある応手は{reply}（{reply_games}局）です。定跡として研究されていますが、最善手の保証ではありません。",
+            "Ce coup mène à {opening} (ECO {eco}). Lichess recense {games} parties de maîtres depuis cette position ; une réponse fréquente est {reply} ({reply_games} parties). Cette suite est théorique car elle est établie, sans garantir le meilleur coup.",
+            "Esta jugada llega a {opening} (ECO {eco}). Lichess registra {games} partidas de maestros desde esta posición; una respuesta habitual es {reply} ({reply_games} partidas). Es teoría por ser una línea estudiada, no porque garantice la mejor jugada.",
+        ],
+        "a well-studied position" => [
+            "a well-studied position",
+            "изученному мастерами положению",
+            "研究された局面",
+            "une position très étudiée",
+            "una posición muy estudiada",
+        ],
+        "Online opening lookup failed" => [
+            "Online opening lookup failed",
+            "Не удалось проверить онлайн-базу дебютов",
+            "オンライン定跡の検索に失敗しました",
+            "Échec de la recherche de théorie en ligne",
+            "No se pudo consultar la teoría en línea",
+        ],
         "Estimated rating" => [
             "Estimated rating",
             "Примерный рейтинг",
@@ -1274,6 +1418,124 @@ fn tr<'a>(language: Language, english: &'a str) -> &'a str {
         _ => return english,
     };
     values[language.index()]
+}
+
+fn opening_theory_text(state: &OpeningState, language: Language) -> String {
+    match state {
+        OpeningState::Idle => tr(language, "Make a move to check theory online.").to_owned(),
+        OpeningState::Loading => tr(language, "Checking the master opening database…").to_owned(),
+        OpeningState::NotInOpening => {
+            tr(language, "Opening theory lookup is limited to the first 20 moves.").to_owned()
+        }
+        OpeningState::Failed(error) => {
+            format!("{}: {error}", tr(language, "Online opening lookup failed"))
+        }
+        OpeningState::Ready(note) if !note.is_theoretical || note.games == 0 => {
+            tr(
+                language,
+                "No master-game theory was found for this move. That does not automatically make it a bad move.",
+            )
+            .to_owned()
+        }
+        OpeningState::Ready(note) => {
+            let opening = note
+                .opening
+                .as_deref()
+                .unwrap_or(tr(language, "a well-studied position"));
+            let eco = note.eco.as_deref().unwrap_or("—");
+            let common_reply = note.common_reply.as_deref().unwrap_or("—");
+            tr(
+                language,
+                "This move reaches {opening} (ECO {eco}). Lichess records {games} master games from here; a common reply is {reply} ({reply_games} games). That established continuation is what makes it theory—not a guarantee it is best.",
+            )
+            .replace("{opening}", opening)
+            .replace("{eco}", eco)
+            .replace("{games}", &note.games.to_string())
+            .replace("{reply}", common_reply)
+            .replace("{reply_games}", &note.common_reply_games.to_string())
+        }
+    }
+}
+
+fn wrapped_text_lines(text: &str, max_width: f32, font_size: u16, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut truncated = false;
+
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        if measure_text(&candidate, None, font_size, 1.0).width <= max_width {
+            current = candidate;
+            continue;
+        }
+        if !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+            if lines.len() == max_lines {
+                truncated = true;
+                break;
+            }
+        }
+        for character in word.chars() {
+            let candidate = format!("{current}{character}");
+            if !current.is_empty()
+                && measure_text(&candidate, None, font_size, 1.0).width > max_width
+            {
+                lines.push(std::mem::take(&mut current));
+                if lines.len() == max_lines {
+                    truncated = true;
+                    break;
+                }
+            }
+            current.push(character);
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    if !current.is_empty() && lines.len() < max_lines {
+        lines.push(current);
+    } else if !current.is_empty() {
+        truncated = true;
+    }
+    if truncated {
+        if let Some(last) = lines.last_mut() {
+            last.push('…');
+        }
+    }
+    lines
+}
+
+fn draw_opening_theory(
+    state: &OpeningState,
+    language: Language,
+    x: f32,
+    y: f32,
+    font_size: u16,
+    max_lines: usize,
+) {
+    let text = opening_theory_text(state, language);
+    let color = match state {
+        OpeningState::Ready(note) if note.is_theoretical => TEXT,
+        OpeningState::Failed(_) => Color::new(0.98, 0.58, 0.43, 1.0),
+        _ => MUTED,
+    };
+    for (index, line) in wrapped_text_lines(&text, 266.0, font_size, max_lines)
+        .into_iter()
+        .enumerate()
+    {
+        draw_text(
+            &line,
+            x,
+            y + index as f32 * (font_size as f32 + 3.0),
+            font_size as f32,
+            color,
+        );
+    }
 }
 
 fn language_picker(language: &mut Language) {
@@ -1358,6 +1620,30 @@ fn review_move(game: &Game, played: Move, side: Side) -> MoveQuality {
         101..=250 => MoveQuality::Inaccuracy,
         251..=500 => MoveQuality::Mistake,
         _ => MoveQuality::Blunder,
+    }
+}
+
+fn clear_opening_lookup(generation: &mut u64, state: &mut OpeningState) {
+    *generation = generation.wrapping_add(1);
+    *state = OpeningState::Idle;
+}
+
+fn request_opening_lookup(
+    explorer: &OpeningExplorer,
+    game: &Game,
+    played: Move,
+    generation: &mut u64,
+    state: &mut OpeningState,
+) {
+    *generation = generation.wrapping_add(1);
+    if game.fullmove > 20 {
+        *state = OpeningState::NotInOpening;
+        return;
+    }
+
+    *state = OpeningState::Loading;
+    if let Err(error) = explorer.request(*generation, game.fen(), played.uci()) {
+        *state = OpeningState::Failed(error);
     }
 }
 
@@ -2115,6 +2401,7 @@ struct GameView<'a> {
     animation: Option<MoveAnimation>,
     hint: Option<Move>,
     review: ReviewStats,
+    opening: &'a OpeningState,
 }
 
 fn draw_game(game: &Game, view: GameView<'_>, language: &mut Language) {
@@ -2132,6 +2419,7 @@ fn draw_game(game: &Game, view: GameView<'_>, language: &mut Language) {
         animation,
         hint,
         review,
+        opening,
     } = view;
     clear_background(BG);
     language_picker(language);
@@ -2386,70 +2674,58 @@ fn draw_game(game: &Game, view: GameView<'_>, language: &mut Language) {
             draw_text(
                 &format!("{}  {}", tr(language, "Best"), review.best),
                 side_x + 24.0,
-                BOARD_Y + 297.0,
+                BOARD_Y + 293.0,
                 15.0,
                 TEXT,
             );
             draw_text(
                 &format!("{}  {}", tr(language, "Good"), review.good),
                 side_x + 24.0,
-                BOARD_Y + 322.0,
+                BOARD_Y + 312.0,
                 15.0,
                 TEXT,
             );
             draw_text(
                 &format!("{}  {}", tr(language, "Inaccuracies"), review.inaccuracies),
                 side_x + 24.0,
-                BOARD_Y + 347.0,
+                BOARD_Y + 331.0,
                 15.0,
                 MUTED,
             );
             draw_text(
                 &format!("{}  {}", tr(language, "Mistakes"), review.mistakes),
                 side_x + 24.0,
-                BOARD_Y + 372.0,
+                BOARD_Y + 350.0,
                 15.0,
                 MUTED,
             );
             draw_text(
                 &format!("{}  {}", tr(language, "Blunders"), review.blunders),
                 side_x + 24.0,
-                BOARD_Y + 397.0,
+                BOARD_Y + 369.0,
                 15.0,
                 Color::new(0.98, 0.49, 0.39, 1.0),
             );
         }
+        draw_text(
+            tr(language, "ONLINE THEORY"),
+            side_x + 24.0,
+            BOARD_Y + 386.0,
+            13.0,
+            ACCENT,
+        );
+        draw_opening_theory(opening, language, side_x + 24.0, BOARD_Y + 406.0, 11, 4);
     } else {
         draw_text(
-            tr(language, "QUICK HELP"),
+            tr(language, "ONLINE THEORY"),
             side_x + 24.0,
             BOARD_Y + 267.0,
             15.0,
             ACCENT,
         );
-        draw_text(
-            tr(language, "Pick a piece, then a"),
-            side_x + 24.0,
-            BOARD_Y + 295.0,
-            16.0,
-            TEXT,
-        );
-        draw_text(
-            tr(language, "highlighted destination."),
-            side_x + 24.0,
-            BOARD_Y + 318.0,
-            16.0,
-            TEXT,
-        );
-        draw_text(
-            tr(language, "HINT suggests a strong move."),
-            side_x + 24.0,
-            BOARD_Y + 345.0,
-            14.0,
-            MUTED,
-        );
+        draw_opening_theory(opening, language, side_x + 24.0, BOARD_Y + 295.0, 11, 6);
     }
-    let controls_y = BOARD_Y + if ended { 455.0 } else { 395.0 };
+    let controls_y = BOARD_Y + if ended { 470.0 } else { 395.0 };
     let _ = draw_button(
         tr(language, "NEW GAME"),
         side_x + 24.0,
@@ -2548,6 +2824,9 @@ async fn main() {
     let mut pending_network_actions = VecDeque::new();
     let mut history: Vec<(Game, Option<Move>, usize)> = Vec::new();
     let mut reviews = Vec::new();
+    let opening_explorer = OpeningExplorer::start();
+    let mut opening_state = OpeningState::Idle;
+    let mut opening_generation = 0;
 
     loop {
         if screen == Screen::Mode {
@@ -2558,6 +2837,7 @@ async fn main() {
                 last_move = None;
                 history.clear();
                 reviews.clear();
+                clear_opening_lookup(&mut opening_generation, &mut opening_state);
                 animation = None;
                 pending_network_actions.clear();
                 network_connected = false;
@@ -2605,6 +2885,7 @@ async fn main() {
                 last_move = None;
                 history.clear();
                 reviews.clear();
+                clear_opening_lookup(&mut opening_generation, &mut opening_state);
                 animation = None;
                 hint = None;
                 rating_recorded = false;
@@ -2635,6 +2916,7 @@ async fn main() {
                         network_connected = false;
                         history.clear();
                         reviews.clear();
+                        clear_opening_lookup(&mut opening_generation, &mut opening_state);
                         last_move = None;
                         animation = None;
                         hint = None;
@@ -2659,6 +2941,27 @@ async fn main() {
             .is_some_and(|move_animation: MoveAnimation| animation_progress(move_animation) >= 1.0)
         {
             animation = None;
+        }
+
+        loop {
+            match opening_explorer.try_response() {
+                Ok(response) if response.generation == opening_generation => {
+                    opening_state = match response.result {
+                        Ok(note) => OpeningState::Ready(note),
+                        Err(error) => OpeningState::Failed(error),
+                    };
+                }
+                Ok(_) => {}
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if matches!(opening_state, OpeningState::Loading) {
+                        opening_state = OpeningState::Failed(
+                            "opening explorer worker stopped unexpectedly".to_owned(),
+                        );
+                    }
+                    break;
+                }
+            }
         }
 
         let mut join_failed = false;
@@ -2718,6 +3021,7 @@ async fn main() {
                         game = Game::new();
                         history.clear();
                         reviews.clear();
+                        clear_opening_lookup(&mut opening_generation, &mut opening_state);
                         selected = None;
                         last_move = None;
                         animation = None;
@@ -2732,6 +3036,7 @@ async fn main() {
                                 reviews.truncate(review_len);
                             }
                         }
+                        clear_opening_lookup(&mut opening_generation, &mut opening_state);
                         selected = None;
                         hint = None;
                     }
@@ -2773,7 +3078,7 @@ async fn main() {
         }
 
         let side_x = BOARD_X + BOARD_SIZE + 42.0;
-        let controls_y = BOARD_Y + if ended { 455.0 } else { 395.0 };
+        let controls_y = BOARD_Y + if ended { 470.0 } else { 395.0 };
         let new_game_clicked = button_clicked(side_x + 24.0, controls_y, 266.0, 44.0);
         let flip_clicked = button_clicked(side_x + 24.0, controls_y + 58.0, 126.0, 42.0);
         let undo_clicked = button_clicked(side_x + 164.0, controls_y + 58.0, 126.0, 42.0);
@@ -2785,6 +3090,7 @@ async fn main() {
             last_move = None;
             history.clear();
             reviews.clear();
+            clear_opening_lookup(&mut opening_generation, &mut opening_state);
             animation = None;
             hint = None;
             rating_recorded = false;
@@ -2825,6 +3131,7 @@ async fn main() {
                     reviews.truncate(review_len);
                 }
             }
+            clear_opening_lookup(&mut opening_generation, &mut opening_state);
             selected = None;
             hint = None;
             if rating_recorded {
@@ -2867,6 +3174,13 @@ async fn main() {
                     if let Some(mv) = mv {
                         history.push((game.clone(), last_move, reviews.len()));
                         reviews.push(review_move(&game, mv, player_side));
+                        request_opening_lookup(
+                            &opening_explorer,
+                            &game,
+                            mv,
+                            &mut opening_generation,
+                            &mut opening_state,
+                        );
                         animation = Some(make_animation(&game, mv));
                         game.apply_move(mv);
                         last_move = Some(mv);
@@ -2913,6 +3227,7 @@ async fn main() {
                 animation,
                 hint,
                 review: ReviewStats::from_reviews(&reviews),
+                opening: &opening_state,
             },
             &mut language,
         );
@@ -2956,12 +3271,50 @@ fn send_network_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::opening_book::OpeningNote;
 
     #[test]
     fn initial_board_has_32_pieces() {
         let game = Game::new();
         let count = game.board.iter().flatten().filter(|p| p.is_some()).count();
         assert_eq!(count, 32);
+    }
+
+    #[test]
+    fn fen_tracks_the_position_for_online_theory_lookups() {
+        let mut game = Game::new();
+        assert_eq!(
+            game.fen(),
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        );
+        game.apply_move(Move {
+            from: (4, 1),
+            to: (4, 3),
+            promote: None,
+        });
+        assert_eq!(
+            game.fen(),
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
+        );
+        game.apply_move(Move {
+            from: (0, 6),
+            to: (0, 5),
+            promote: None,
+        });
+        assert_eq!(
+            game.fen(),
+            "rnbqkbnr/1ppppppp/p7/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+        );
+    }
+
+    #[test]
+    fn move_uses_uci_coordinate_notation_for_opening_explorer() {
+        let movement = Move {
+            from: (4, 6),
+            to: (4, 7),
+            promote: Some(Kind::Knight),
+        };
+        assert_eq!(movement.uci(), "e7e8n");
     }
 
     #[test]
@@ -3114,6 +3467,23 @@ mod tests {
                 blunders: 1,
             }
         );
+    }
+
+    #[test]
+    fn online_theory_explanation_uses_opening_data_and_caveat() {
+        let state = OpeningState::Ready(OpeningNote {
+            opening: Some("Sicilian Defense".to_owned()),
+            eco: Some("B20".to_owned()),
+            games: 300,
+            common_reply: Some("Nf3".to_owned()),
+            common_reply_games: 100,
+            is_theoretical: true,
+        });
+        let explanation = opening_theory_text(&state, Language::English);
+        assert!(explanation.contains("Sicilian Defense"));
+        assert!(explanation.contains("300 master games"));
+        assert!(explanation.contains("Nf3 (100 games)"));
+        assert!(explanation.contains("not a guarantee"));
     }
 
     #[test]
