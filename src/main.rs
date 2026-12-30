@@ -51,6 +51,40 @@ struct MoveAnimation {
     started_at: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MoveQuality {
+    Best,
+    Good,
+    Inaccuracy,
+    Mistake,
+    Blunder,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ReviewStats {
+    best: usize,
+    good: usize,
+    inaccuracies: usize,
+    mistakes: usize,
+    blunders: usize,
+}
+
+impl ReviewStats {
+    fn from_reviews(reviews: &[MoveQuality]) -> Self {
+        let mut stats = Self::default();
+        for quality in reviews {
+            match quality {
+                MoveQuality::Best => stats.best += 1,
+                MoveQuality::Good => stats.good += 1,
+                MoveQuality::Inaccuracy => stats.inaccuracies += 1,
+                MoveQuality::Mistake => stats.mistakes += 1,
+                MoveQuality::Blunder => stats.blunders += 1,
+            }
+        }
+        stats
+    }
+}
+
 #[derive(Clone)]
 struct Game {
     board: [[Option<Piece>; 8]; 8],
@@ -743,6 +777,514 @@ impl Difficulty {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Language {
+    English,
+    Russian,
+    Japanese,
+    French,
+    Spanish,
+}
+
+impl Language {
+    const ALL: [(Self, &'static str); 5] = [
+        (Self::English, "EN"),
+        (Self::Russian, "RU"),
+        (Self::Japanese, "日本語"),
+        (Self::French, "FR"),
+        (Self::Spanish, "ES"),
+    ];
+
+    fn index(self) -> usize {
+        match self {
+            Self::English => 0,
+            Self::Russian => 1,
+            Self::Japanese => 2,
+            Self::French => 3,
+            Self::Spanish => 4,
+        }
+    }
+}
+
+fn tr<'a>(language: Language, english: &'a str) -> &'a str {
+    let values = match english {
+        "A little strategy goes a long way." => [
+            "A little strategy goes a long way.",
+            "Немного стратегии — и далеко пойдёшь.",
+            "少しの戦略が大きな差を生みます。",
+            "Un peu de stratégie fait toute la différence.",
+            "Un poco de estrategia hace la diferencia.",
+        ],
+        "CHOOSE YOUR GAME" => [
+            "CHOOSE YOUR GAME",
+            "ВЫБЕРИТЕ РЕЖИМ",
+            "ゲームモード",
+            "CHOISIR LE MODE",
+            "ELIGE MODO",
+        ],
+        "PLAY AGAINST BOT" => [
+            "PLAY AGAINST BOT",
+            "ИГРАТЬ С БОТОМ",
+            "コンピューター対戦",
+            "JOUER CONTRE L’IA",
+            "JUGAR CONTRA IA",
+        ],
+        "Three strengths · Elo · move hints" => [
+            "Three strengths · Elo · move hints",
+            "Три уровня · Эло · подсказки",
+            "3段階 · レート · ヒント",
+            "3 niveaux · Elo · conseils",
+            "3 niveles · Elo · pistas",
+        ],
+        "HOST WITH PORTHOLE" => [
+            "HOST WITH PORTHOLE",
+            "СОЗДАТЬ ИГРУ",
+            "ホストとして対戦",
+            "HÉBERGER AVEC PORTHOLE",
+            "CREAR PARTIDA",
+        ],
+        "JOIN WITH PORTHOLE" => [
+            "JOIN WITH PORTHOLE",
+            "ПОДКЛЮЧИТЬСЯ",
+            "ゲームに参加",
+            "REJOINDRE AVEC PORTHOLE",
+            "UNIRSE A PARTIDA",
+        ],
+        "Play locally with a friend or connect through Porthole." => [
+            "Play locally with a friend or connect through Porthole.",
+            "Играйте рядом или подключайтесь через Porthole.",
+            "ローカルまたはPorthole経由で対戦。",
+            "Jouez en local ou via Porthole.",
+            "Juega en local o mediante Porthole.",
+        ],
+        "CHOOSE YOUR OPPONENT" => [
+            "CHOOSE YOUR OPPONENT",
+            "ВЫБЕРИТЕ СОПЕРНИКА",
+            "対戦相手を選択",
+            "CHOISIR UN ADVERSAIRE",
+            "ELIGE RIVAL",
+        ],
+        "Your rating" => [
+            "Your rating",
+            "Ваш рейтинг",
+            "あなたのレート",
+            "Votre classement",
+            "Tu puntuación",
+        ],
+        "Beginner" => [
+            "Beginner",
+            "Начинающий",
+            "初心者",
+            "Débutant",
+            "Principiante",
+        ],
+        "Club player" => [
+            "Club player",
+            "Клубный игрок",
+            "クラブプレイヤー",
+            "Joueur de club",
+            "Jugador de club",
+        ],
+        "Expert" => ["Expert", "Эксперт", "エキスパート", "Expert", "Experto"],
+        "MATCH" => ["MATCH", "ПАРТИЯ", "対局", "PARTIE", "PARTIDA"],
+        "CASUAL" => ["CASUAL", "ЛЁГКИЙ", "やさしい", "DÉBUTANT", "FÁCIL"],
+        "A relaxed game to learn." => [
+            "A relaxed game to learn.",
+            "Спокойная партия для обучения.",
+            "気軽に楽しめる対戦。",
+            "Une partie tranquille pour apprendre.",
+            "Una partida tranquila para aprender.",
+        ],
+        "CLUB" => ["CLUB", "СРЕДНИЙ", "ふつう", "CLUB", "MEDIO"],
+        "Looks ahead and punishes mistakes." => [
+            "Looks ahead and punishes mistakes.",
+            "Просчитывает ходы и наказывает за ошибки.",
+            "先を読み、ミスを見逃しません。",
+            "Anticipe et punit les erreurs.",
+            "Anticipa y castiga los errores.",
+        ],
+        "EXPERT" => ["EXPERT", "СЛОЖНЫЙ", "エキスパート", "EXPERT", "EXPERTO"],
+        "Deeper search. No easy gifts." => [
+            "Deeper search. No easy gifts.",
+            "Глубокий расчёт. Ошибок меньше.",
+            "深く読み、隙を見せません。",
+            "Analyse plus profonde, peu d’erreurs.",
+            "Busca más lejos y comete menos errores.",
+        ],
+        "Ratings are approximate bot strengths. Your ELO updates after each game." => [
+            "Ratings are approximate bot strengths. Your ELO updates after each game.",
+            "Рейтинг бота примерный; ваше Эло меняется после партии.",
+            "レートは目安です。対局後に自分のELOが更新されます。",
+            "Estimations du bot. Votre Elo évolue après chaque partie.",
+            "Elo aproximado del bot. Tu Elo cambia al terminar.",
+        ],
+        "Choose your side. The computer will play the other color." => [
+            "Choose your side. The computer will play the other color.",
+            "Выберите цвет — бот сыграет другим.",
+            "色を選ぶと、コンピューターは反対の色で対戦します。",
+            "Choisissez votre couleur, l’IA prendra l’autre.",
+            "Elige color; la IA jugará con el otro.",
+        ],
+        "YOUR SIDE" => [
+            "YOUR SIDE",
+            "ВАШ ЦВЕТ",
+            "あなたの色",
+            "VOTRE COULEUR",
+            "TU COLOR",
+        ],
+        "WHITE" => ["WHITE", "БЕЛЫЕ", "白", "BLANCS", "BLANCAS"],
+        "BLACK" => ["BLACK", "ЧЁРНЫЕ", "黒", "NOIRS", "NEGRAS"],
+        "PLAY AS WHITE" => [
+            "PLAY AS WHITE",
+            "ИГРАТЬ БЕЛЫМИ",
+            "白でプレイ",
+            "JOUER LES BLANCS",
+            "JUGAR CON BLANCAS",
+        ],
+        "PLAY AS BLACK" => [
+            "PLAY AS BLACK",
+            "ИГРАТЬ ЧЁРНЫМИ",
+            "黒でプレイ",
+            "JOUER LES NOIRS",
+            "JUGAR CON NEGRAS",
+        ],
+        "The bot thinks ahead and looks for safe captures." => [
+            "The bot thinks ahead and looks for safe captures.",
+            "Бот просчитывает ходы и ищет выгодные взятия.",
+            "先を読み、安全な駒取りを探します。",
+            "Le bot anticipe et cherche les prises sûres.",
+            "El bot calcula y busca capturas seguras.",
+        ],
+        "JOIN A PORTHOLE GAME" => [
+            "JOIN A PORTHOLE GAME",
+            "ПОДКЛЮЧЕНИЕ К ИГРЕ",
+            "PORTHOLE対戦に参加",
+            "REJOINDRE UNE PARTIE",
+            "UNIRSE A PORTHOLE",
+        ],
+        "Join the host's Porthole lobby first, then enter its TCP address." => [
+            "Join the host's Porthole lobby first, then enter its TCP address.",
+            "Сначала войдите в лобби Porthole, затем введите TCP-адрес.",
+            "先にPortholeロビーへ参加し、TCPアドレスを入力してください。",
+            "Rejoignez d’abord le salon Porthole, puis saisissez l’adresse TCP.",
+            "Entra primero al lobby de Porthole y luego escribe la dirección TCP.",
+        ],
+        "host:port" => [
+            "host:port",
+            "хост:порт",
+            "ホスト:ポート",
+            "hôte:port",
+            "host:puerto",
+        ],
+        "Example: porthole-host.example:7777" => [
+            "Example: porthole-host.example:7777",
+            "Например: porthole-host.example:7777",
+            "例: porthole-host.example:7777",
+            "Exemple : porthole-host.example:7777",
+            "Ejemplo: porthole-host.example:7777",
+        ],
+        "CONNECT" => ["CONNECT", "ПОДКЛЮЧИТЬСЯ", "接続", "CONNECTER", "CONECTAR"],
+        "BACK" => ["BACK", "НАЗАД", "戻る", "RETOUR", "VOLVER"],
+        "Enter a host address and port." => [
+            "Enter a host address and port.",
+            "Введите адрес хоста и порт.",
+            "ホストのアドレスとポートを入力してください。",
+            "Saisissez l’adresse et le port de l’hôte.",
+            "Escribe la dirección y el puerto del anfitrión.",
+        ],
+        "You vs. computer" => [
+            "You vs. computer",
+            "Вы против бота",
+            "あなた 対 コンピューター",
+            "Vous contre l’ordinateur",
+            "Tú contra la IA",
+        ],
+        "You vs. Porthole player" => [
+            "You vs. Porthole player",
+            "Вы против игрока",
+            "あなた 対 オンライン相手",
+            "Vous contre un joueur Porthole",
+            "Tú contra otro jugador",
+        ],
+        "ONLINE MATCH" => [
+            "ONLINE MATCH",
+            "СЕТЕВАЯ ИГРА",
+            "オンライン対戦",
+            "PARTIE EN LIGNE",
+            "PARTIDA EN LÍNEA",
+        ],
+        "Host: White  ·  Guest: Black" => [
+            "Host: White  ·  Guest: Black",
+            "Хост: белые · Гость: чёрные",
+            "ホスト:白 · ゲスト:黒",
+            "Hôte : blancs · Invité : noirs",
+            "Anfitrión: blancas · Invitado: negras",
+        ],
+        "QUICK HELP" => [
+            "QUICK HELP",
+            "КАК ИГРАТЬ",
+            "遊び方",
+            "AIDE RAPIDE",
+            "AYUDA RÁPIDA",
+        ],
+        "Pick a piece, then a" => [
+            "Pick a piece, then a",
+            "Выберите фигуру, затем",
+            "駒を選び、移動先の",
+            "Choisissez une pièce, puis",
+            "Elige una pieza y luego",
+        ],
+        "highlighted destination." => [
+            "highlighted destination.",
+            "подсвеченную клетку.",
+            "光るマスをクリック。",
+            "la case de destination.",
+            "la casilla resaltada.",
+        ],
+        "HINT suggests a strong move." => [
+            "HINT suggests a strong move.",
+            "ПОДСКАЗКА предложит ход.",
+            "ヒントでおすすめの手を表示。",
+            "CONSEIL propose un bon coup.",
+            "PISTA sugiere una buena jugada.",
+        ],
+        "NEW GAME" => [
+            "NEW GAME",
+            "НОВАЯ ИГРА",
+            "新しい対局",
+            "NOUVELLE PARTIE",
+            "NUEVA PARTIDA",
+        ],
+        "FLIP BOARD" => [
+            "FLIP BOARD",
+            "ПЕРЕВЕРНУТЬ",
+            "盤面を反転",
+            "TOURNER L’ÉCHIQUIER",
+            "GIRAR TABLERO",
+        ],
+        "UNDO" => ["UNDO", "ОТМЕНИТЬ", "元に戻す", "ANNULER", "DESHACER"],
+        "HINT" => ["HINT", "ПОДСКАЗКА", "ヒント", "CONSEIL", "PISTA"],
+        "CLEAR HINT" => [
+            "CLEAR HINT",
+            "СКРЫТЬ ПОДСКАЗКУ",
+            "ヒントを消す",
+            "EFFACER LE CONSEIL",
+            "QUITAR PISTA",
+        ],
+        "Esc Quit    R Restart    F Flip    U Undo    H Hint" => [
+            "Esc Quit    R Restart    F Flip    U Undo    H Hint",
+            "Esc выход  R новая  F переворот  U отмена  H совет",
+            "Esc終了  R新規  F反転  U戻す  Hヒント",
+            "Esc quitter  R nouvelle  F tourner  U annuler  H conseil",
+            "Esc salir  R nueva  F girar  U deshacer  H pista",
+        ],
+        "Suggested" => ["Suggested", "Совет", "おすすめ", "Conseil", "Sugerencia"],
+        "Your move" => [
+            "Your move",
+            "Ваш ход",
+            "あなたの番",
+            "À vous de jouer",
+            "Tu turno",
+        ],
+        "Bot is thinking…" => [
+            "Bot is thinking…",
+            "Бот думает…",
+            "コンピューターが考え中…",
+            "L’IA réfléchit…",
+            "La IA está pensando…",
+        ],
+        "Waiting on TCP port" => [
+            "Waiting on TCP port",
+            "Ожидание на TCP-порту",
+            "TCPポートで待機中",
+            "En attente sur le port TCP",
+            "Esperando en el puerto TCP",
+        ],
+        "Connecting to host" => [
+            "Connecting to host",
+            "Подключение к хосту",
+            "ホストに接続中",
+            "Connexion à l’hôte",
+            "Conectando al anfitrión",
+        ],
+        "Starting local listener..." => [
+            "Starting local listener...",
+            "Запуск локального сервера...",
+            "ローカルサーバーを起動中...",
+            "Démarrage du serveur local...",
+            "Iniciando servidor local...",
+        ],
+        "Connecting through Porthole..." => [
+            "Connecting through Porthole...",
+            "Подключение через Porthole...",
+            "Porthole経由で接続中...",
+            "Connexion via Porthole...",
+            "Conectando mediante Porthole...",
+        ],
+        "Porthole player connected" => [
+            "Porthole player connected",
+            "Игрок Porthole подключён",
+            "Portholeの相手と接続しました",
+            "Joueur Porthole connecté",
+            "Jugador de Porthole conectado",
+        ],
+        "Opponent disconnected" => [
+            "Opponent disconnected",
+            "Соперник отключился",
+            "相手が切断しました",
+            "L’adversaire s’est déconnecté",
+            "El rival se desconectó",
+        ],
+        "Opponent sent an illegal move" => [
+            "Opponent sent an illegal move",
+            "Соперник отправил недопустимый ход",
+            "相手から不正な手が届きました",
+            "L’adversaire a envoyé un coup illégal",
+            "El rival envió una jugada ilegal",
+        ],
+        "Opponent moved out of turn" => [
+            "Opponent moved out of turn",
+            "Соперник сходил не в свой ход",
+            "相手が順番外に指しました",
+            "L’adversaire a joué hors de son tour",
+            "El rival movió fuera de turno",
+        ],
+        "Porthole lobby: TCP" => [
+            "Porthole lobby: TCP",
+            "Лобби Porthole: TCP",
+            "Portholeロビー: TCP",
+            "Salon Porthole : TCP",
+            "Lobby de Porthole: TCP",
+        ],
+        "Opponent's move" => [
+            "Opponent's move",
+            "Ход соперника",
+            "相手の番",
+            "Au tour de l’adversaire",
+            "Turno del rival",
+        ],
+        "Your king is in check" => [
+            "Your king is in check",
+            "Ваш король под шахом",
+            "あなたの王がチェックされています",
+            "Votre roi est en échec",
+            "Tu rey está en jaque",
+        ],
+        "Bot is in check" => [
+            "Bot is in check",
+            "Бот под шахом",
+            "相手の王がチェックされています",
+            "L’IA est en échec",
+            "La IA está en jaque",
+        ],
+        "White" => ["White", "Белые", "白", "Blancs", "Blancas"],
+        "Black" => ["Black", "Чёрные", "黒", "Noirs", "Negras"],
+        "Bot" => ["Bot", "Бот", "コンピューター", "IA", "IA"],
+        "You" => ["You", "Вы", "あなた", "Vous", "Tú"],
+        "Draw" => ["Draw", "Ничья", "引き分け", "Nulle", "Tablas"],
+        "wins" => ["wins", "победили", "の勝ち", "gagnent", "ganan"],
+        "Checkmate" => [
+            "Checkmate",
+            "Мат",
+            "チェックメイト",
+            "Échec et mat",
+            "Jaque mate",
+        ],
+        "Draw by stalemate" => [
+            "Draw by stalemate",
+            "Пат — ничья",
+            "ステイルメイト — 引き分け",
+            "Pat — partie nulle",
+            "Ahogado — tablas",
+        ],
+        "Draw by fifty-move rule" => [
+            "Draw by fifty-move rule",
+            "Ничья по правилу 50 ходов",
+            "50手ルールで引き分け",
+            "Nulle par la règle des 50 coups",
+            "Tablas por la regla de 50 movimientos",
+        ],
+        "is in check" => [
+            "is in check",
+            "под шахом",
+            "はチェックされています",
+            "est en échec",
+            "está en jaque",
+        ],
+        "to move" => ["to move", "ходят", "の番", "jouent", "mueven"],
+        "COACH REVIEW" => [
+            "COACH REVIEW",
+            "РАЗБОР ТРЕНЕРА",
+            "コーチの振り返り",
+            "BILAN DU COACH",
+            "ANÁLISIS DEL ENTRENADOR",
+        ],
+        "Best" => ["Best", "Лучшие", "最善", "Meilleurs", "Mejores"],
+        "Good" => ["Good", "Хорошие", "良い", "Bons", "Buenas"],
+        "Inaccuracies" => [
+            "Inaccuracies",
+            "Неточности",
+            "不正確",
+            "Imprécisions",
+            "Imprecisiones",
+        ],
+        "Mistakes" => ["Mistakes", "Ошибки", "ミス", "Erreurs", "Errores"],
+        "Blunders" => [
+            "Blunders",
+            "Грубые ошибки",
+            "大きなミス",
+            "Gaffes",
+            "Errores graves",
+        ],
+        "No moves to review yet." => [
+            "No moves to review yet.",
+            "Пока нет ходов для разбора.",
+            "まだ振り返る手はありません。",
+            "Aucun coup à analyser.",
+            "Aún no hay jugadas para revisar.",
+        ],
+        "Estimated rating" => [
+            "Estimated rating",
+            "Примерный рейтинг",
+            "推定レート",
+            "Classement estimé",
+            "Elo aproximado",
+        ],
+        "Could not load saved ELO" => [
+            "Could not load saved ELO",
+            "Не удалось загрузить Эло",
+            "保存したELOを読み込めません",
+            "Impossible de charger l’Elo",
+            "No se pudo cargar el Elo",
+        ],
+        "Could not save ELO" => [
+            "Could not save ELO",
+            "Не удалось сохранить Эло",
+            "ELOを保存できません",
+            "Impossible d’enregistrer l’Elo",
+            "No se pudo guardar el Elo",
+        ],
+        "Last result undone · ELO restored" => [
+            "Last result undone · ELO restored",
+            "Результат отменён · Эло восстановлено",
+            "結果を取消 · ELOを復元",
+            "Résultat annulé · Elo restauré",
+            "Resultado anulado · Elo restaurado",
+        ],
+        _ => return english,
+    };
+    values[language.index()]
+}
+
+fn language_picker(language: &mut Language) {
+    for (index, (candidate, label)) in Language::ALL.into_iter().enumerate() {
+        let x = 710.0 + index as f32 * 64.0;
+        if draw_button(label, x, 20.0, 56.0, 34.0, candidate == *language) {
+            *language = candidate;
+        }
+    }
+}
+
 fn choose_bot_move_at(game: &Game, side: Side, depth: u8) -> Option<Move> {
     if game.turn != side {
         return None;
@@ -795,6 +1337,28 @@ fn playable_hint(game: &Game, suggested: Move) -> Option<Move> {
         });
     }
     Some(suggested)
+}
+
+fn review_move(game: &Game, played: Move, side: Side) -> MoveQuality {
+    let mut best = i32::MIN;
+    let mut played_score = i32::MIN;
+    for candidate in game.legal_moves() {
+        let mut next = game.clone();
+        next.apply_move(candidate);
+        let score = minimax(&next, 1, i32::MIN, i32::MAX, side);
+        best = best.max(score);
+        if candidate == played {
+            played_score = score;
+        }
+    }
+    let loss = best.saturating_sub(played_score).max(0);
+    match loss {
+        0..=25 => MoveQuality::Best,
+        26..=100 => MoveQuality::Good,
+        101..=250 => MoveQuality::Inaccuracy,
+        251..=500 => MoveQuality::Mistake,
+        _ => MoveQuality::Blunder,
+    }
 }
 
 const BOARD_X: f32 = 42.0;
@@ -862,32 +1426,46 @@ fn board_position(x: i32, y: i32, flipped: bool) -> (f32, f32) {
     )
 }
 
-fn game_status(game: &Game) -> (String, bool) {
+fn game_status(game: &Game, language: Language) -> (String, bool) {
     let moves = game.legal_moves();
     if moves.is_empty() {
         if game.in_check(game.turn) {
-            let winner = match game.turn {
+            let winner = match game.turn.opposite() {
                 Side::White => "White",
                 Side::Black => "Black",
             };
-            (format!("Checkmate — {winner} wins"), true)
+            (
+                format!(
+                    "{} — {} {}",
+                    tr(language, "Checkmate"),
+                    tr(language, winner),
+                    tr(language, "wins")
+                ),
+                true,
+            )
         } else {
-            ("Draw by stalemate".to_owned(), true)
+            (tr(language, "Draw by stalemate").to_owned(), true)
         }
     } else if game.halfmove >= 100 {
-        ("Draw by fifty-move rule".to_owned(), true)
+        (tr(language, "Draw by fifty-move rule").to_owned(), true)
     } else if game.in_check(game.turn) {
         let side = match game.turn {
             Side::White => "White",
             Side::Black => "Black",
         };
-        (format!("{side} is in check"), false)
+        (
+            format!("{} {}", tr(language, side), tr(language, "is in check")),
+            false,
+        )
     } else {
         let side = match game.turn {
             Side::White => "White",
             Side::Black => "Black",
         };
-        (format!("{side} to move"), false)
+        (
+            format!("{} {}", tr(language, side), tr(language, "to move")),
+            false,
+        )
     }
 }
 
@@ -1053,29 +1631,32 @@ fn draw_piece(piece: Piece, x: f32, y: f32) {
     }
 }
 
-fn match_status(game: &Game, player_side: Side) -> (String, bool) {
-    let (status, ended) = game_status(game);
+fn match_status(game: &Game, player_side: Side, language: Language) -> (String, bool) {
+    let (status, ended) = game_status(game, language);
     if ended {
-        if status.starts_with("Checkmate") {
+        if game.legal_moves().is_empty() && game.in_check(game.turn) {
             let winner = if game.turn == player_side {
-                "Bot wins"
+                "Bot"
             } else {
-                "You win"
+                "You"
             };
-            (winner.to_owned(), true)
+            (
+                format!("{} {}", tr(language, winner), tr(language, "wins")),
+                true,
+            )
         } else {
-            ("Draw".to_owned(), true)
+            (status, true)
         }
     } else if game.in_check(game.turn) {
         if game.turn == player_side {
-            ("Your king is in check".to_owned(), false)
+            (tr(language, "Your king is in check").to_owned(), false)
         } else {
-            ("Bot is in check".to_owned(), false)
+            (tr(language, "Bot is in check").to_owned(), false)
         }
     } else if game.turn == player_side {
-        ("Your move".to_owned(), false)
+        (tr(language, "Your move").to_owned(), false)
     } else {
-        ("Bot is thinking…".to_owned(), false)
+        (tr(language, "Bot is thinking…").to_owned(), false)
     }
 }
 
@@ -1131,18 +1712,22 @@ fn network_move(mv: Move) -> RemoteMove {
     }
 }
 
-fn draw_side_selection() -> Option<Side> {
+fn draw_side_selection(language: &mut Language) -> Option<Side> {
     clear_background(BG);
+    language_picker(language);
     draw_text("RUST CHESS", 350.0, 115.0, 44.0, TEXT);
     draw_text(
-        "Choose your side. The computer will play the other color.",
+        tr(
+            *language,
+            "Choose your side. The computer will play the other color.",
+        ),
         278.0,
         154.0,
         19.0,
         MUTED,
     );
     draw_rectangle(210.0, 210.0, 640.0, 330.0, PANEL);
-    draw_text("YOUR SIDE", 460.0, 253.0, 17.0, ACCENT);
+    draw_text(tr(*language, "YOUR SIDE"), 460.0, 253.0, 17.0, ACCENT);
     draw_piece(
         Piece {
             side: Side::White,
@@ -1159,16 +1744,33 @@ fn draw_side_selection() -> Option<Side> {
         660.0,
         337.0,
     );
-    draw_text("WHITE", 365.0, 399.0, 18.0, TEXT);
-    draw_text("BLACK", 625.0, 399.0, 18.0, TEXT);
-    if draw_button("PLAY AS WHITE", 280.0, 445.0, 230.0, 54.0, true) {
+    draw_text(tr(*language, "WHITE"), 365.0, 399.0, 18.0, TEXT);
+    draw_text(tr(*language, "BLACK"), 625.0, 399.0, 18.0, TEXT);
+    if draw_button(
+        tr(*language, "PLAY AS WHITE"),
+        280.0,
+        445.0,
+        230.0,
+        54.0,
+        true,
+    ) {
         return Some(Side::White);
     }
-    if draw_button("PLAY AS BLACK", 550.0, 445.0, 230.0, 54.0, true) {
+    if draw_button(
+        tr(*language, "PLAY AS BLACK"),
+        550.0,
+        445.0,
+        230.0,
+        54.0,
+        true,
+    ) {
         return Some(Side::Black);
     }
     draw_text(
-        "The bot thinks ahead and looks for safe captures.",
+        tr(
+            *language,
+            "The bot thinks ahead and looks for safe captures.",
+        ),
         344.0,
         600.0,
         17.0,
@@ -1193,36 +1795,67 @@ enum Screen {
     Game,
 }
 
-fn draw_mode_selection() -> Option<GameMode> {
+fn draw_mode_selection(language: &mut Language) -> Option<GameMode> {
     clear_background(BG);
+    language_picker(language);
     draw_text("RUST CHESS", 350.0, 105.0, 44.0, TEXT);
     draw_text(
-        "A little strategy goes a long way.",
+        tr(*language, "A little strategy goes a long way."),
         365.0,
         145.0,
         19.0,
         MUTED,
     );
     draw_rectangle(250.0, 185.0, 560.0, 425.0, PANEL);
-    draw_text("CHOOSE YOUR GAME", 420.0, 225.0, 17.0, ACCENT);
-    if draw_button("PLAY AGAINST BOT", 310.0, 255.0, 440.0, 62.0, true) {
+    draw_text(
+        tr(*language, "CHOOSE YOUR GAME"),
+        420.0,
+        225.0,
+        17.0,
+        ACCENT,
+    );
+    if draw_button(
+        tr(*language, "PLAY AGAINST BOT"),
+        310.0,
+        255.0,
+        440.0,
+        62.0,
+        true,
+    ) {
         return Some(GameMode::Bot);
     }
     draw_text(
-        "Three strengths · Elo · move hints",
+        tr(*language, "Three strengths · Elo · move hints"),
         386.0,
         340.0,
         15.0,
         MUTED,
     );
-    if draw_button("HOST WITH PORTHOLE", 310.0, 378.0, 440.0, 58.0, false) {
+    if draw_button(
+        tr(*language, "HOST WITH PORTHOLE"),
+        310.0,
+        378.0,
+        440.0,
+        58.0,
+        false,
+    ) {
         return Some(GameMode::Host);
     }
-    if draw_button("JOIN WITH PORTHOLE", 310.0, 455.0, 440.0, 58.0, false) {
+    if draw_button(
+        tr(*language, "JOIN WITH PORTHOLE"),
+        310.0,
+        455.0,
+        440.0,
+        58.0,
+        false,
+    ) {
         return Some(GameMode::Join);
     }
     draw_text(
-        "Play locally with a friend or connect through Porthole.",
+        tr(
+            *language,
+            "Play locally with a friend or connect through Porthole.",
+        ),
         340.0,
         560.0,
         16.0,
@@ -1231,11 +1864,18 @@ fn draw_mode_selection() -> Option<GameMode> {
     None
 }
 
-fn draw_difficulty_selection(rating: PlayerRating) -> Option<Difficulty> {
+fn draw_difficulty_selection(rating: PlayerRating, language: &mut Language) -> Option<Difficulty> {
     clear_background(BG);
-    draw_text("CHOOSE YOUR OPPONENT", 310.0, 117.0, 34.0, TEXT);
+    language_picker(language);
     draw_text(
-        &format!("Your rating  {} ELO", rating.elo),
+        tr(*language, "CHOOSE YOUR OPPONENT"),
+        310.0,
+        117.0,
+        34.0,
+        TEXT,
+    );
+    draw_text(
+        &format!("{}  {} ELO", tr(*language, "Your rating"), rating.elo),
         432.0,
         157.0,
         18.0,
@@ -1266,8 +1906,8 @@ fn draw_difficulty_selection(rating: PlayerRating) -> Option<Difficulty> {
         let y = 225.0 + index as f32 * 112.0;
         draw_rectangle(265.0, y, 530.0, 92.0, Color::new(0.13, 0.17, 0.23, 1.0));
         draw_circle(297.0, y + 31.0, 8.0, color);
-        draw_text(title, 319.0, y + 37.0, 20.0, TEXT);
-        draw_text(description, 319.0, y + 64.0, 15.0, MUTED);
+        draw_text(tr(*language, title), 319.0, y + 37.0, 20.0, TEXT);
+        draw_text(tr(*language, description), 319.0, y + 64.0, 15.0, MUTED);
         draw_text(
             &format!("~{} ELO", difficulty.elo()),
             668.0,
@@ -1280,7 +1920,10 @@ fn draw_difficulty_selection(rating: PlayerRating) -> Option<Difficulty> {
         }
     }
     draw_text(
-        "Ratings are approximate bot strengths. Your ELO updates after each game.",
+        tr(
+            *language,
+            "Ratings are approximate bot strengths. Your ELO updates after each game.",
+        ),
         286.0,
         632.0,
         15.0,
@@ -1352,7 +1995,12 @@ fn address_character(character: char) -> Option<char> {
     })
 }
 
-fn draw_join_screen(address: &mut String, message: &str, focused: &mut bool) -> Option<JoinAction> {
+fn draw_join_screen(
+    address: &mut String,
+    message: &str,
+    focused: &mut bool,
+    language: &mut Language,
+) -> Option<JoinAction> {
     let input_x = 270.0;
     let input_y = 271.0;
     let input_width = 520.0;
@@ -1378,9 +2026,19 @@ fn draw_join_screen(address: &mut String, message: &str, focused: &mut bool) -> 
     }
 
     clear_background(BG);
-    draw_text("JOIN A PORTHOLE GAME", 300.0, 160.0, 34.0, TEXT);
+    language_picker(language);
     draw_text(
-        "Join the host's Porthole lobby first, then enter its TCP address.",
+        tr(*language, "JOIN A PORTHOLE GAME"),
+        300.0,
+        160.0,
+        34.0,
+        TEXT,
+    );
+    draw_text(
+        tr(
+            *language,
+            "Join the host's Porthole lobby first, then enter its TCP address.",
+        ),
         290.0,
         205.0,
         18.0,
@@ -1396,7 +2054,7 @@ fn draw_join_screen(address: &mut String, message: &str, focused: &mut bool) -> 
         if *focused { ACCENT } else { MUTED },
     );
     let display = if address.is_empty() {
-        "host:port"
+        tr(*language, "host:port")
     } else {
         address.as_str()
     };
@@ -1419,7 +2077,7 @@ fn draw_join_screen(address: &mut String, message: &str, focused: &mut bool) -> 
         );
     }
     draw_text(
-        "Example: porthole-host.example:7777",
+        tr(*language, "Example: porthole-host.example:7777"),
         280.0,
         365.0,
         16.0,
@@ -1432,10 +2090,12 @@ fn draw_join_screen(address: &mut String, message: &str, focused: &mut bool) -> 
         16.0,
         Color::new(0.98, 0.58, 0.43, 1.0),
     );
-    if draw_button("CONNECT", 520.0, 470.0, 205.0, 52.0, true) || is_key_pressed(KeyCode::Enter) {
+    if draw_button(tr(*language, "CONNECT"), 520.0, 470.0, 205.0, 52.0, true)
+        || is_key_pressed(KeyCode::Enter)
+    {
         return Some(JoinAction::Connect);
     }
-    if draw_button("BACK", 285.0, 470.0, 205.0, 52.0, false) {
+    if draw_button(tr(*language, "BACK"), 285.0, 470.0, 205.0, 52.0, false) {
         return Some(JoinAction::Back);
     }
     None
@@ -1454,9 +2114,10 @@ struct GameView<'a> {
     rating_notice: &'a str,
     animation: Option<MoveAnimation>,
     hint: Option<Move>,
+    review: ReviewStats,
 }
 
-fn draw_game(game: &Game, view: GameView<'_>) {
+fn draw_game(game: &Game, view: GameView<'_>, language: &mut Language) {
     let GameView {
         selected,
         last_move,
@@ -1470,10 +2131,19 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         rating_notice,
         animation,
         hint,
+        review,
     } = view;
     clear_background(BG);
+    language_picker(language);
+    let language = *language;
     draw_text("RUST CHESS", 42.0, 52.0, 32.0, TEXT);
-    draw_text("A quiet game of strategy", 235.0, 50.0, 17.0, MUTED);
+    draw_text(
+        tr(language, "A little strategy goes a long way."),
+        235.0,
+        50.0,
+        17.0,
+        MUTED,
+    );
     draw_line(
         42.0,
         72.0,
@@ -1483,16 +2153,16 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         Color::new(0.22, 0.27, 0.34, 1.0),
     );
 
-    let (mut status, _) = match_status(game, player_side);
-    if mode != GameMode::Bot {
+    let (mut status, ended) = match_status(game, player_side, language);
+    if !ended && mode != GameMode::Bot {
         if !connected {
             status = if mode == GameMode::Host {
-                format!("Waiting on TCP port {PORT}")
+                format!("{} {PORT}", tr(language, "Waiting on TCP port"))
             } else {
-                "Connecting to host".to_owned()
+                tr(language, "Connecting to host").to_owned()
             };
         } else if game.turn != player_side {
-            status = "Opponent's move".to_owned();
+            status = tr(language, "Opponent's move").to_owned();
         }
     }
     draw_text(
@@ -1620,13 +2290,19 @@ fn draw_game(game: &Game, view: GameView<'_>) {
 
     let side_x = BOARD_X + BOARD_SIZE + 42.0;
     draw_rectangle(side_x, BOARD_Y, 314.0, BOARD_SIZE, PANEL);
-    draw_text("MATCH", side_x + 24.0, BOARD_Y + 38.0, 15.0, ACCENT);
+    draw_text(
+        tr(language, "MATCH"),
+        side_x + 24.0,
+        BOARD_Y + 38.0,
+        15.0,
+        ACCENT,
+    );
     draw_text(&status, side_x + 24.0, BOARD_Y + 76.0, 22.0, TEXT);
     draw_text(
         if mode == GameMode::Bot {
-            "You vs. computer"
+            tr(language, "You vs. computer")
         } else {
-            "You vs. Porthole player"
+            tr(language, "You vs. Porthole player")
         },
         side_x + 24.0,
         BOARD_Y + 106.0,
@@ -1643,14 +2319,18 @@ fn draw_game(game: &Game, view: GameView<'_>) {
     );
     if mode == GameMode::Bot {
         draw_text(
-            &format!("{}  ·  ~{} ELO", difficulty.label(), difficulty.elo()),
+            &format!(
+                "{}  ·  ~{} ELO",
+                tr(language, difficulty.label()),
+                difficulty.elo()
+            ),
             side_x + 24.0,
             BOARD_Y + 168.0,
             17.0,
             ACCENT,
         );
         draw_text(
-            &format!("YOUR ELO  {}", rating.elo),
+            &format!("{}  {}", tr(language, "Your rating"), rating.elo),
             side_x + 24.0,
             BOARD_Y + 198.0,
             16.0,
@@ -1670,9 +2350,15 @@ fn draw_game(game: &Game, view: GameView<'_>) {
             draw_text(rating_notice, side_x + 24.0, BOARD_Y + 247.0, 12.0, MUTED);
         }
     } else {
-        draw_text("ONLINE MATCH", side_x + 24.0, BOARD_Y + 168.0, 17.0, ACCENT);
         draw_text(
-            "Host: White  ·  Guest: Black",
+            tr(language, "ONLINE MATCH"),
+            side_x + 24.0,
+            BOARD_Y + 168.0,
+            17.0,
+            ACCENT,
+        );
+        draw_text(
+            tr(language, "Host: White  ·  Guest: Black"),
             side_x + 24.0,
             BOARD_Y + 198.0,
             14.0,
@@ -1680,32 +2366,100 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         );
         draw_text(network_note, side_x + 24.0, BOARD_Y + 224.0, 13.0, MUTED);
     }
-    draw_text("QUICK HELP", side_x + 24.0, BOARD_Y + 267.0, 15.0, ACCENT);
-    draw_text(
-        "Pick a piece, then a",
-        side_x + 24.0,
-        BOARD_Y + 295.0,
-        16.0,
-        TEXT,
-    );
-    draw_text(
-        "highlighted destination.",
-        side_x + 24.0,
-        BOARD_Y + 318.0,
-        16.0,
-        TEXT,
-    );
-    draw_text(
-        "HINT suggests a strong move.",
-        side_x + 24.0,
-        BOARD_Y + 345.0,
-        14.0,
-        MUTED,
-    );
-    let controls_y = BOARD_Y + 395.0;
-    let _ = draw_button("NEW GAME", side_x + 24.0, controls_y, 266.0, 44.0, true);
+    if ended {
+        draw_text(
+            tr(language, "COACH REVIEW"),
+            side_x + 24.0,
+            BOARD_Y + 267.0,
+            15.0,
+            ACCENT,
+        );
+        if review == ReviewStats::default() {
+            draw_text(
+                tr(language, "No moves to review yet."),
+                side_x + 24.0,
+                BOARD_Y + 300.0,
+                14.0,
+                TEXT,
+            );
+        } else {
+            draw_text(
+                &format!("{}  {}", tr(language, "Best"), review.best),
+                side_x + 24.0,
+                BOARD_Y + 297.0,
+                15.0,
+                TEXT,
+            );
+            draw_text(
+                &format!("{}  {}", tr(language, "Good"), review.good),
+                side_x + 24.0,
+                BOARD_Y + 322.0,
+                15.0,
+                TEXT,
+            );
+            draw_text(
+                &format!("{}  {}", tr(language, "Inaccuracies"), review.inaccuracies),
+                side_x + 24.0,
+                BOARD_Y + 347.0,
+                15.0,
+                MUTED,
+            );
+            draw_text(
+                &format!("{}  {}", tr(language, "Mistakes"), review.mistakes),
+                side_x + 24.0,
+                BOARD_Y + 372.0,
+                15.0,
+                MUTED,
+            );
+            draw_text(
+                &format!("{}  {}", tr(language, "Blunders"), review.blunders),
+                side_x + 24.0,
+                BOARD_Y + 397.0,
+                15.0,
+                Color::new(0.98, 0.49, 0.39, 1.0),
+            );
+        }
+    } else {
+        draw_text(
+            tr(language, "QUICK HELP"),
+            side_x + 24.0,
+            BOARD_Y + 267.0,
+            15.0,
+            ACCENT,
+        );
+        draw_text(
+            tr(language, "Pick a piece, then a"),
+            side_x + 24.0,
+            BOARD_Y + 295.0,
+            16.0,
+            TEXT,
+        );
+        draw_text(
+            tr(language, "highlighted destination."),
+            side_x + 24.0,
+            BOARD_Y + 318.0,
+            16.0,
+            TEXT,
+        );
+        draw_text(
+            tr(language, "HINT suggests a strong move."),
+            side_x + 24.0,
+            BOARD_Y + 345.0,
+            14.0,
+            MUTED,
+        );
+    }
+    let controls_y = BOARD_Y + if ended { 455.0 } else { 395.0 };
     let _ = draw_button(
-        "FLIP BOARD",
+        tr(language, "NEW GAME"),
+        side_x + 24.0,
+        controls_y,
+        266.0,
+        44.0,
+        true,
+    );
+    let _ = draw_button(
+        tr(language, "FLIP BOARD"),
         side_x + 24.0,
         controls_y + 58.0,
         126.0,
@@ -1713,7 +2467,7 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         false,
     );
     let _ = draw_button(
-        "UNDO",
+        tr(language, "UNDO"),
         side_x + 164.0,
         controls_y + 58.0,
         126.0,
@@ -1721,7 +2475,11 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         false,
     );
     let _ = draw_button(
-        if hint.is_some() { "CLEAR HINT" } else { "HINT" },
+        if hint.is_some() {
+            tr(language, "CLEAR HINT")
+        } else {
+            tr(language, "HINT")
+        },
         side_x + 24.0,
         controls_y + 110.0,
         266.0,
@@ -1729,7 +2487,10 @@ fn draw_game(game: &Game, view: GameView<'_>) {
         false,
     );
     draw_text(
-        "Esc Quit    R Restart    F Flip    U Undo    H Hint",
+        tr(
+            language,
+            "Esc Quit    R Restart    F Flip    U Undo    H Hint",
+        ),
         42.0,
         768.0,
         14.0,
@@ -1738,7 +2499,8 @@ fn draw_game(game: &Game, view: GameView<'_>) {
     if let Some(hint) = hint {
         draw_text(
             &format!(
-                "Suggested: {}{} → {}{}",
+                "{}: {}{} → {}{}",
+                tr(language, "Suggested"),
                 (b'a' + hint.from.0 as u8) as char,
                 hint.from.1 + 1,
                 (b'a' + hint.to.0 as u8) as char,
@@ -1754,11 +2516,15 @@ fn draw_game(game: &Game, view: GameView<'_>) {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    let font = load_ttf_font_from_bytes(include_bytes!("../assets/NotoSansJP.ttf"))
+        .expect("embedded interface font must be valid");
+    set_default_font(font);
     let mut game = Game::new();
     let mut selected = None;
     let mut last_move = None;
     let mut flipped = false;
     let mut screen = Screen::Mode;
+    let mut language = Language::English;
     let mut mode = GameMode::Bot;
     let mut difficulty = Difficulty::Medium;
     let mut player_side = Side::White;
@@ -1766,7 +2532,7 @@ async fn main() {
         Ok(rating) => (rating, String::new()),
         Err(error) => (
             PlayerRating::new(),
-            format!("Could not load saved ELO: {error}"),
+            format!("{}: {error}", tr(language, "Could not load saved ELO")),
         ),
     };
     let mut rating_before_game = rating;
@@ -1780,16 +2546,18 @@ async fn main() {
     let mut network: Option<NetworkSession> = None;
     let mut animation = None;
     let mut pending_network_actions = VecDeque::new();
-    let mut history: Vec<(Game, Option<Move>)> = Vec::new();
+    let mut history: Vec<(Game, Option<Move>, usize)> = Vec::new();
+    let mut reviews = Vec::new();
 
     loop {
         if screen == Screen::Mode {
-            if let Some(selected_mode) = draw_mode_selection() {
+            if let Some(selected_mode) = draw_mode_selection(&mut language) {
                 mode = selected_mode;
                 game = Game::new();
                 selected = None;
                 last_move = None;
                 history.clear();
+                reviews.clear();
                 animation = None;
                 pending_network_actions.clear();
                 network_connected = false;
@@ -1799,7 +2567,7 @@ async fn main() {
                     GameMode::Host => {
                         player_side = Side::White;
                         network = Some(NetworkSession::host());
-                        network_note = "Starting local listener...".to_owned();
+                        network_note = tr(language, "Starting local listener...").to_owned();
                         screen = Screen::Game;
                     }
                     GameMode::Join => {
@@ -1818,7 +2586,7 @@ async fn main() {
         }
 
         if screen == Screen::Difficulty {
-            if let Some(selected_difficulty) = draw_difficulty_selection(rating) {
+            if let Some(selected_difficulty) = draw_difficulty_selection(rating, &mut language) {
                 difficulty = selected_difficulty;
                 screen = Screen::BotSide;
             }
@@ -1830,12 +2598,13 @@ async fn main() {
         }
 
         if screen == Screen::BotSide {
-            if let Some(side) = draw_side_selection() {
+            if let Some(side) = draw_side_selection(&mut language) {
                 player_side = side;
                 game = Game::new();
                 selected = None;
                 last_move = None;
                 history.clear();
+                reviews.clear();
                 animation = None;
                 hint = None;
                 rating_recorded = false;
@@ -1850,18 +2619,22 @@ async fn main() {
         }
 
         if screen == Screen::JoinAddress {
-            if let Some(action) =
-                draw_join_screen(&mut join_address, &join_message, &mut join_focused)
-            {
+            if let Some(action) = draw_join_screen(
+                &mut join_address,
+                &join_message,
+                &mut join_focused,
+                &mut language,
+            ) {
                 match action {
                     JoinAction::Connect if !join_address.trim().is_empty() => {
                         mode = GameMode::Join;
                         player_side = Side::Black;
                         game = Game::new();
                         network = Some(NetworkSession::join(join_address.trim().to_owned()));
-                        network_note = "Connecting through Porthole...".to_owned();
+                        network_note = tr(language, "Connecting through Porthole...").to_owned();
                         network_connected = false;
                         history.clear();
+                        reviews.clear();
                         last_move = None;
                         animation = None;
                         hint = None;
@@ -1870,7 +2643,7 @@ async fn main() {
                         screen = Screen::Game;
                     }
                     JoinAction::Connect => {
-                        join_message = "Enter a host address and port.".to_owned()
+                        join_message = tr(language, "Enter a host address and port.").to_owned()
                     }
                     JoinAction::Back => screen = Screen::Mode,
                 }
@@ -1892,15 +2665,17 @@ async fn main() {
         if let Some(session) = &network {
             while let Ok(event) = session.events.try_recv() {
                 match event {
-                    NetworkEvent::Listening => network_note = format!("Porthole lobby: TCP {PORT}"),
+                    NetworkEvent::Listening => {
+                        network_note = format!("{} {PORT}", tr(language, "Porthole lobby: TCP"))
+                    }
                     NetworkEvent::Connected => {
                         network_connected = true;
-                        network_note = "Porthole player connected".to_owned();
+                        network_note = tr(language, "Porthole player connected").to_owned();
                     }
                     NetworkEvent::Action(action) => pending_network_actions.push_back(action),
                     NetworkEvent::Disconnected => {
                         network_connected = false;
-                        network_note = "Opponent disconnected".to_owned();
+                        network_note = tr(language, "Opponent disconnected").to_owned();
                     }
                     NetworkEvent::Error(message) => {
                         if mode == GameMode::Join && !network_connected {
@@ -1926,22 +2701,23 @@ async fn main() {
                 match action {
                     PeerAction::Move(remote) if network_connected && game.turn != player_side => {
                         if let Some(mv) = remote_move(&game, remote) {
-                            history.push((game.clone(), last_move));
+                            history.push((game.clone(), last_move, reviews.len()));
                             animation = Some(make_animation(&game, mv));
                             game.apply_move(mv);
                             last_move = Some(mv);
                             selected = None;
                             hint = None;
                         } else {
-                            network_note = "Opponent sent an illegal move".to_owned();
+                            network_note = tr(language, "Opponent sent an illegal move").to_owned();
                         }
                     }
                     PeerAction::Move(_) => {
-                        network_note = "Opponent moved out of turn".to_owned();
+                        network_note = tr(language, "Opponent moved out of turn").to_owned();
                     }
                     PeerAction::NewGame if network_connected => {
                         game = Game::new();
                         history.clear();
+                        reviews.clear();
                         selected = None;
                         last_move = None;
                         animation = None;
@@ -1949,8 +2725,11 @@ async fn main() {
                     }
                     PeerAction::Undo if network_connected && history.len() >= 2 => {
                         for _ in 0..2 {
-                            if let Some(previous) = history.pop() {
-                                (game, last_move) = previous;
+                            if let Some((previous_game, previous_move, review_len)) = history.pop()
+                            {
+                                game = previous_game;
+                                last_move = previous_move;
+                                reviews.truncate(review_len);
                             }
                         }
                         selected = None;
@@ -1961,10 +2740,10 @@ async fn main() {
             }
         }
 
-        let (_, ended) = game_status(&game);
+        let (_, ended) = game_status(&game, language);
         if mode == GameMode::Bot && animation.is_none() && !ended && game.turn != player_side {
             if let Some(mv) = choose_bot_move_at(&game, game.turn, difficulty.depth()) {
-                history.push((game.clone(), last_move));
+                history.push((game.clone(), last_move, reviews.len()));
                 animation = Some(make_animation(&game, mv));
                 game.apply_move(mv);
                 last_move = Some(mv);
@@ -1974,8 +2753,10 @@ async fn main() {
         }
 
         if mode == GameMode::Bot && ended && !rating_recorded {
-            let (result, _) = game_status(&game);
-            let score = if result.starts_with("Draw") {
+            let legal_moves = game.legal_moves();
+            let is_draw = (legal_moves.is_empty() && !game.in_check(game.turn))
+                || (game.halfmove >= 100 && !legal_moves.is_empty());
+            let score = if is_draw {
                 0.5
             } else if game.turn != player_side {
                 1.0
@@ -1987,12 +2768,12 @@ async fn main() {
             rating_recorded = true;
             rating_notice = match rating.save() {
                 Ok(()) => format!("ELO {previous_elo} → {}", rating.elo),
-                Err(error) => format!("Could not save ELO: {error}"),
+                Err(error) => format!("{}: {error}", tr(language, "Could not save ELO")),
             };
         }
 
         let side_x = BOARD_X + BOARD_SIZE + 42.0;
-        let controls_y = BOARD_Y + 395.0;
+        let controls_y = BOARD_Y + if ended { 455.0 } else { 395.0 };
         let new_game_clicked = button_clicked(side_x + 24.0, controls_y, 266.0, 44.0);
         let flip_clicked = button_clicked(side_x + 24.0, controls_y + 58.0, 126.0, 42.0);
         let undo_clicked = button_clicked(side_x + 164.0, controls_y + 58.0, 126.0, 42.0);
@@ -2003,6 +2784,7 @@ async fn main() {
             selected = None;
             last_move = None;
             history.clear();
+            reviews.clear();
             animation = None;
             hint = None;
             rating_recorded = false;
@@ -2037,8 +2819,10 @@ async fn main() {
             && history.len() >= 2
         {
             for _ in 0..2 {
-                if let Some(previous) = history.pop() {
-                    (game, last_move) = previous;
+                if let Some((previous_game, previous_move, review_len)) = history.pop() {
+                    game = previous_game;
+                    last_move = previous_move;
+                    reviews.truncate(review_len);
                 }
             }
             selected = None;
@@ -2047,7 +2831,7 @@ async fn main() {
                 rating = rating_before_game;
                 rating_recorded = false;
                 rating_notice = match rating.save() {
-                    Ok(()) => "Last result undone · ELO restored".to_owned(),
+                    Ok(()) => tr(language, "Last result undone · ELO restored").to_owned(),
                     Err(error) => format!("Could not restore saved ELO: {error}"),
                 };
             }
@@ -2081,7 +2865,8 @@ async fn main() {
                             && (mv.promote.is_none() || mv.promote == Some(Kind::Queen))
                     });
                     if let Some(mv) = mv {
-                        history.push((game.clone(), last_move));
+                        history.push((game.clone(), last_move, reviews.len()));
+                        reviews.push(review_move(&game, mv, player_side));
                         animation = Some(make_animation(&game, mv));
                         game.apply_move(mv);
                         last_move = Some(mv);
@@ -2127,7 +2912,9 @@ async fn main() {
                 rating_notice: &rating_notice,
                 animation,
                 hint,
+                review: ReviewStats::from_reviews(&reviews),
             },
+            &mut language,
         );
         next_frame().await;
     }
@@ -2305,5 +3092,54 @@ mod tests {
         assert_eq!(address_character('ю'), Some('.'));
         assert_eq!(address_character('R'), Some('R'));
         assert_eq!(address_character('中'), None);
+    }
+
+    #[test]
+    fn coach_review_counts_player_move_categories() {
+        let reviews = [
+            MoveQuality::Best,
+            MoveQuality::Good,
+            MoveQuality::Good,
+            MoveQuality::Inaccuracy,
+            MoveQuality::Mistake,
+            MoveQuality::Blunder,
+        ];
+        assert_eq!(
+            ReviewStats::from_reviews(&reviews),
+            ReviewStats {
+                best: 1,
+                good: 2,
+                inaccuracies: 1,
+                mistakes: 1,
+                blunders: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn fifty_move_draw_during_check_is_not_reported_as_checkmate() {
+        let mut game = Game::new();
+        game.board = [[None; 8]; 8];
+        game.board[0][4] = Some(Piece {
+            side: Side::White,
+            kind: Kind::King,
+        });
+        game.board[7][0] = Some(Piece {
+            side: Side::Black,
+            kind: Kind::King,
+        });
+        game.board[7][4] = Some(Piece {
+            side: Side::Black,
+            kind: Kind::Rook,
+        });
+        game.halfmove = 100;
+        game.turn = Side::White;
+
+        assert!(game.in_check(Side::White));
+        assert!(!game.legal_moves().is_empty());
+        assert_eq!(
+            match_status(&game, Side::White, Language::English),
+            ("Draw by fifty-move rule".to_owned(), true)
+        );
     }
 }

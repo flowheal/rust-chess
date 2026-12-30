@@ -7,6 +7,8 @@ A chess game with a graphical desktop interface and an opponent bot, built in Ru
 - Three bot strengths, from a casual opponent to a deeper-search expert
 - Approximate bot ELO ratings and a personal rating that updates and saves after each finished bot game (a local estimate, not an official online rating)
 - Optional move hints highlighted on the board
+- Interface localization in English, Russian, Japanese, French, and Spanish
+- End-of-game coach summary counting best, good, inaccurate, mistaken, and blundered player moves
 - Detailed hand-drawn 2D piece models (no letter symbols)
 - Smooth animated moves
 - Click-to-move board with legal-move highlights
@@ -23,6 +25,8 @@ A chess game with a graphical desktop interface and an opponent bot, built in Ru
 
 In bot mode, choose a strength and your color when the game starts. The personal Elo starts at 1000 and is saved in your user data folder. Click one of your pieces, then a highlighted destination. Choose **HINT** or press `H` to show a suggested move. Use the buttons to start a new game, flip the board, or undo a turn. Keyboard shortcuts: `R` restart, `F` flip, `U` undo, `H` hint, `Esc` quit. Pawns promote to a queen.
 
+Choose a language using the buttons at the top of any screen. At the end of a game, the coach summary counts your moves by quality; the lightweight local evaluation is intended as a learning aid, not a tournament engine.
+
 ## Play through Porthole
 
 1. On the host, choose **Host with Porthole**. Rust Chess listens for one opponent on TCP port `7777`.
@@ -33,7 +37,7 @@ The host plays White and the joining player plays Black. You can also use a LAN 
 
 ## Download
 
-Run `dist/rust-chess.exe` on 64-bit Windows. The Linux binary is `dist/rust-chess-linux`.
+Run `dist/rust-chess-setup.exe` to install on 64-bit Windows, or run `dist/rust-chess.exe` directly. The Linux binary is `dist/rust-chess-linux`.
 
 ## Build
 
@@ -42,3 +46,11 @@ cargo run --release
 ```
 
 Create a release executable with `cargo build --release`.
+
+Build the Windows installer with NSIS after building the Windows executable:
+
+```bash
+cargo build --release --target x86_64-pc-windows-gnu
+cp target/x86_64-pc-windows-gnu/release/rust-chess.exe dist/rust-chess.exe
+makensis packaging/rust-chess.nsi
+```
