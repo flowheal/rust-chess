@@ -6,7 +6,7 @@ A chess game with a graphical desktop interface and an opponent bot, built in Ru
 
 - Choose to play as White or Black against the computer
 - Bot searches ahead and evaluates captures, material, and board position
-- Detailed, hand-drawn chess pieces
+- Detailed hand-drawn 2D piece models (no letter symbols)
 - Click-to-move board with legal-move highlights
 - New game, board flip, and undo controls
 - Legal move validation

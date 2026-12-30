@@ -713,17 +713,23 @@ fn game_status(game: &Game) -> (String, bool) {
 }
 
 fn draw_piece(piece: Piece, x: f32, y: f32) {
-    let (body, trim, shade) = match piece.side {
+    let (body, trim, shade, sparkle) = match piece.side {
         Side::White => (
             Color::new(0.94, 0.88, 0.72, 1.0),
             Color::new(0.48, 0.35, 0.21, 1.0),
-            Color::new(1.0, 0.97, 0.88, 1.0),
+            Color::new(0.70, 0.59, 0.42, 1.0),
+            Color::new(1.0, 0.98, 0.91, 1.0),
         ),
         Side::Black => (
             Color::new(0.16, 0.22, 0.28, 1.0),
             Color::new(0.70, 0.73, 0.66, 1.0),
             Color::new(0.27, 0.34, 0.39, 1.0),
+            Color::new(0.88, 0.86, 0.74, 1.0),
         ),
+    };
+    let outlined_triangle = |a: Vec2, b: Vec2, c: Vec2| {
+        draw_triangle(a, b, c, body);
+        draw_triangle_lines(a, b, c, 1.2, trim);
     };
 
     draw_ellipse(
@@ -734,150 +740,136 @@ fn draw_piece(piece: Piece, x: f32, y: f32) {
         0.0,
         Color::new(0.02, 0.03, 0.04, 0.38),
     );
-    draw_ellipse(x, y + 19.0, 27.0, 7.0, 0.0, trim);
-    draw_ellipse(x, y + 17.0, 23.0, 5.0, 0.0, body);
-    draw_rectangle(x - 13.0, y + 9.0, 26.0, 7.0, body);
-    draw_line(x - 12.0, y + 9.0, x + 12.0, y + 9.0, 1.5, trim);
-    draw_line(x - 19.0, y + 20.0, x + 19.0, y + 20.0, 1.2, shade);
+    draw_ellipse(x, y + 19.0, 28.0, 7.0, 0.0, trim);
+    draw_ellipse(x - 1.0, y + 17.0, 25.0, 5.5, 0.0, body);
+    draw_ellipse(x, y + 15.0, 18.0, 4.0, 0.0, shade);
+    draw_ellipse(x, y + 13.0, 15.0, 3.2, 0.0, body);
+    draw_rectangle(x - 11.0, y + 7.0, 22.0, 7.0, body);
+    draw_line(x - 11.0, y + 7.0, x + 11.0, y + 7.0, 1.2, trim);
+    draw_line(x - 17.0, y + 19.0, x + 17.0, y + 19.0, 1.0, sparkle);
 
     match piece.kind {
         Kind::Pawn => {
-            draw_triangle(
-                vec2(x - 13.0, y + 11.0),
-                vec2(x + 13.0, y + 11.0),
-                vec2(x, y - 5.0),
-                body,
+            outlined_triangle(
+                vec2(x - 12.0, y + 9.0),
+                vec2(x + 12.0, y + 9.0),
+                vec2(x, y - 6.0),
             );
-            draw_triangle_lines(
-                vec2(x - 13.0, y + 11.0),
-                vec2(x + 13.0, y + 11.0),
-                vec2(x, y - 5.0),
-                1.3,
-                trim,
-            );
-            draw_circle(x, y - 12.0, 8.5, trim);
-            draw_circle(x - 1.5, y - 13.5, 6.5, body);
-            draw_circle(x - 3.0, y - 16.0, 2.0, shade);
+            draw_ellipse(x, y + 2.0, 9.0, 3.5, 0.0, trim);
+            draw_ellipse(x, y, 7.0, 2.4, 0.0, sparkle);
+            draw_circle(x, y - 13.0, 8.0, trim);
+            draw_circle(x - 1.0, y - 14.0, 6.5, body);
+            draw_circle(x - 3.0, y - 17.0, 2.2, sparkle);
+            draw_circle_lines(x, y - 13.0, 7.8, 0.8, shade);
         }
         Kind::Rook => {
-            draw_rectangle(x - 12.0, y - 13.0, 24.0, 23.0, body);
-            draw_rectangle_lines(x - 12.0, y - 13.0, 24.0, 23.0, 1.4, trim);
-            draw_rectangle(x - 16.0, y - 20.0, 9.0, 9.0, body);
-            draw_rectangle(x - 4.5, y - 20.0, 9.0, 9.0, body);
-            draw_rectangle(x + 7.0, y - 20.0, 9.0, 9.0, body);
-            draw_line(x - 12.0, y - 10.0, x + 12.0, y - 10.0, 1.3, trim);
-            draw_line(x - 7.0, y - 5.0, x - 7.0, y + 7.0, 1.0, shade);
-            draw_line(x, y - 5.0, x, y + 7.0, 1.0, shade);
-            draw_line(x + 7.0, y - 5.0, x + 7.0, y + 7.0, 1.0, shade);
+            draw_rectangle(x - 12.0, y - 12.0, 24.0, 21.0, body);
+            draw_rectangle_lines(x - 12.0, y - 12.0, 24.0, 21.0, 1.3, trim);
+            draw_rectangle(x - 15.0, y - 16.0, 30.0, 5.0, trim);
+            draw_rectangle(x - 14.0, y - 23.0, 7.0, 9.0, body);
+            draw_rectangle(x - 3.5, y - 23.0, 7.0, 9.0, body);
+            draw_rectangle(x + 7.0, y - 23.0, 7.0, 9.0, body);
+            draw_rectangle_lines(x - 14.0, y - 23.0, 7.0, 9.0, 1.0, trim);
+            draw_rectangle_lines(x - 3.5, y - 23.0, 7.0, 9.0, 1.0, trim);
+            draw_rectangle_lines(x + 7.0, y - 23.0, 7.0, 9.0, 1.0, trim);
+            draw_line(x - 9.0, y - 8.0, x + 9.0, y - 8.0, 1.0, sparkle);
+            for slot_x in [-7.0, 0.0, 7.0] {
+                draw_rectangle(slot_x + x - 1.2, y - 3.0, 2.4, 9.0, shade);
+                draw_line(
+                    slot_x + x - 0.5,
+                    y - 2.0,
+                    slot_x + x - 0.5,
+                    y + 4.0,
+                    0.7,
+                    sparkle,
+                );
+            }
         }
         Kind::Knight => {
-            draw_triangle(
-                vec2(x - 14.0, y + 11.0),
-                vec2(x + 14.0, y + 11.0),
-                vec2(x + 2.0, y - 15.0),
-                body,
+            outlined_triangle(
+                vec2(x - 14.0, y + 9.0),
+                vec2(x + 14.0, y + 9.0),
+                vec2(x + 2.0, y - 13.0),
             );
-            draw_triangle_lines(
-                vec2(x - 14.0, y + 11.0),
-                vec2(x + 14.0, y + 11.0),
-                vec2(x + 2.0, y - 15.0),
-                1.3,
-                trim,
+            outlined_triangle(
+                vec2(x - 5.0, y - 9.0),
+                vec2(x + 11.0, y - 8.0),
+                vec2(x + 7.0, y - 22.0),
             );
-            draw_triangle(
-                vec2(x - 1.0, y - 10.0),
-                vec2(x + 14.0, y - 9.0),
-                vec2(x + 8.0, y - 20.0),
-                body,
+            outlined_triangle(
+                vec2(x + 6.0, y - 15.0),
+                vec2(x + 18.0, y - 8.0),
+                vec2(x + 7.0, y - 6.0),
             );
-            draw_triangle(
-                vec2(x + 8.0, y - 15.0),
-                vec2(x + 19.0, y - 8.0),
-                vec2(x + 8.0, y - 6.0),
-                body,
+            outlined_triangle(
+                vec2(x - 4.0, y - 9.0),
+                vec2(x + 7.0, y - 22.0),
+                vec2(x - 8.0, y - 14.0),
             );
-            draw_triangle(
-                vec2(x - 1.0, y - 10.0),
-                vec2(x + 8.0, y - 20.0),
-                vec2(x - 6.0, y - 14.0),
-                shade,
-            );
-            draw_circle(x + 8.0, y - 11.0, 1.8, trim);
-            draw_line(x + 9.0, y - 5.0, x + 15.0, y - 5.0, 1.0, trim);
+            draw_line(x - 2.0, y - 9.0, x + 7.0, y - 17.0, 2.0, shade);
+            draw_circle(x + 9.0, y - 12.0, 1.7, trim);
+            draw_circle(x + 9.5, y - 12.5, 0.7, sparkle);
+            draw_line(x + 10.0, y - 7.0, x + 15.0, y - 7.0, 1.0, trim);
+            draw_line(x - 7.0, y - 4.0, x - 1.0, y + 4.0, 1.2, sparkle);
+            draw_line(x - 3.0, y - 7.0, x + 3.0, y + 3.0, 1.2, sparkle);
         }
         Kind::Bishop => {
-            draw_triangle(
-                vec2(x - 13.0, y + 11.0),
-                vec2(x + 13.0, y + 11.0),
-                vec2(x, y - 19.0),
-                body,
+            outlined_triangle(
+                vec2(x - 13.0, y + 9.0),
+                vec2(x + 13.0, y + 9.0),
+                vec2(x, y - 14.0),
             );
-            draw_triangle_lines(
-                vec2(x - 13.0, y + 11.0),
-                vec2(x + 13.0, y + 11.0),
-                vec2(x, y - 19.0),
-                1.4,
-                trim,
+            outlined_triangle(
+                vec2(x - 10.0, y - 7.0),
+                vec2(x + 10.0, y - 7.0),
+                vec2(x, y - 23.0),
             );
-            draw_circle(x, y - 18.0, 4.3, trim);
-            draw_line(x - 5.5, y - 8.0, x + 5.0, y + 3.0, 2.0, shade);
-            draw_line(x - 1.5, y - 10.0, x + 4.0, y - 4.0, 1.0, trim);
+            draw_ellipse(x, y - 10.0, 11.0, 3.0, 0.0, trim);
+            draw_circle(x, y - 22.0, 3.3, trim);
+            draw_circle(x - 1.0, y - 23.0, 1.6, sparkle);
+            draw_line(x - 5.5, y - 7.0, x + 5.0, y + 3.0, 2.0, sparkle);
+            draw_line(x - 2.5, y - 9.0, x + 4.0, y - 3.0, 1.0, trim);
+            draw_line(x - 8.0, y + 2.0, x + 8.0, y + 2.0, 0.8, shade);
         }
         Kind::Queen => {
-            draw_triangle(
-                vec2(x - 16.0, y + 11.0),
-                vec2(x + 16.0, y + 11.0),
+            outlined_triangle(
+                vec2(x - 16.0, y + 9.0),
+                vec2(x + 16.0, y + 9.0),
                 vec2(x, y - 11.0),
-                body,
             );
-            draw_triangle_lines(
-                vec2(x - 16.0, y + 11.0),
-                vec2(x + 16.0, y + 11.0),
-                vec2(x, y - 11.0),
-                1.4,
-                trim,
-            );
-            draw_rectangle(x - 13.0, y - 14.0, 26.0, 5.0, trim);
-            draw_triangle(
-                vec2(x - 13.0, y - 13.0),
-                vec2(x - 6.0, y - 13.0),
-                vec2(x - 10.0, y - 22.0),
-                body,
-            );
-            draw_triangle(
-                vec2(x - 3.5, y - 13.0),
-                vec2(x + 3.5, y - 13.0),
-                vec2(x, y - 24.0),
-                body,
-            );
-            draw_triangle(
-                vec2(x + 6.0, y - 13.0),
-                vec2(x + 13.0, y - 13.0),
-                vec2(x + 10.0, y - 22.0),
-                body,
-            );
-            draw_circle(x - 10.0, y - 22.0, 2.7, trim);
-            draw_circle(x, y - 24.0, 2.9, trim);
-            draw_circle(x + 10.0, y - 22.0, 2.7, trim);
+            draw_line(x - 8.0, y + 1.0, x + 8.0, y + 1.0, 1.0, sparkle);
+            draw_ellipse(x, y - 11.0, 15.0, 3.5, 0.0, trim);
+            draw_rectangle(x - 14.0, y - 16.0, 28.0, 4.0, trim);
+            for (dx, tip_y) in [
+                (-12.0, -21.0),
+                (-6.0, -18.0),
+                (0.0, -25.0),
+                (6.0, -18.0),
+                (12.0, -21.0),
+            ] {
+                outlined_triangle(
+                    vec2(x + dx - 3.5, y - 15.0),
+                    vec2(x + dx + 3.5, y - 15.0),
+                    vec2(x + dx, y + tip_y),
+                );
+                draw_circle(x + dx, y + tip_y, 2.0, trim);
+                draw_circle(x + dx - 0.5, y + tip_y - 0.5, 0.8, sparkle);
+            }
         }
         Kind::King => {
-            draw_triangle(
-                vec2(x - 14.0, y + 11.0),
-                vec2(x + 14.0, y + 11.0),
+            outlined_triangle(
+                vec2(x - 14.0, y + 9.0),
+                vec2(x + 14.0, y + 9.0),
                 vec2(x, y - 12.0),
-                body,
             );
-            draw_triangle_lines(
-                vec2(x - 14.0, y + 11.0),
-                vec2(x + 14.0, y + 11.0),
-                vec2(x, y - 12.0),
-                1.4,
-                trim,
-            );
-            draw_rectangle(x - 11.0, y - 16.0, 22.0, 5.0, trim);
-            draw_rectangle(x - 2.2, y - 27.0, 4.4, 17.0, body);
-            draw_rectangle(x - 8.0, y - 23.0, 16.0, 4.0, body);
-            draw_line(x, y - 25.0, x, y - 11.0, 1.0, trim);
+            draw_line(x - 8.0, y + 1.0, x + 8.0, y + 1.0, 1.0, sparkle);
+            draw_rectangle(x - 12.0, y - 16.0, 24.0, 5.0, trim);
+            draw_rectangle(x - 8.0, y - 21.0, 16.0, 5.0, body);
+            draw_rectangle_lines(x - 8.0, y - 21.0, 16.0, 5.0, 0.8, trim);
+            draw_rectangle(x - 2.0, y - 29.0, 4.0, 17.0, body);
+            draw_rectangle(x - 7.0, y - 25.0, 14.0, 4.0, body);
+            draw_line(x, y - 28.0, x, y - 12.0, 1.0, sparkle);
+            draw_line(x - 6.0, y - 24.0, x + 6.0, y - 24.0, 1.0, trim);
         }
     }
 }
