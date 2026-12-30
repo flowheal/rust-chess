@@ -1,10 +1,11 @@
 # Rust Chess
 
-A complete dependency-free chess game for Windows and Linux, playable in a terminal.
+A two-player chess game with a graphical desktop interface, built in Rust for Windows and Linux.
 
 ## Features
 
-- Full two-player board
+- Click-to-move graphical board with legal-move highlights
+- New game, board flip, and undo controls
 - Legal move validation
 - Check and checkmate detection
 - Castling
@@ -14,22 +15,17 @@ A complete dependency-free chess game for Windows and Linux, playable in a termi
 
 ## Controls
 
-Use algebraic coordinate notation:
-
-- `e2e4` - move a piece
-- `a7a8q` - promote a pawn to queen
-- `a7a8r` - promote to rook
-- `a7a8b` - promote to bishop
-- `a7a8n` - promote to knight
-- `q` - quit
+Click a piece, then click a highlighted destination. Use the buttons to start a new game, flip the board, or undo a move. Keyboard shortcuts: `R` restart, `F` flip, `U` undo, `Esc` quit. Pawns promote to a queen.
 
 ## Download
 
-Run `dist/rust-chess.exe` on 64-bit Windows.
+Run `dist/rust-chess.exe` on 64-bit Windows. The Linux binary is `dist/rust-chess-linux`.
 
 ## Build
 
 ```bash
 cargo run --release
 ```
+
+Create a release executable with `cargo build --release`.
 A complete dependency-free terminal chess game written in Rust.
