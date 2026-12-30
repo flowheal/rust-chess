@@ -1055,7 +1055,88 @@ enum JoinAction {
     Back,
 }
 
-fn draw_join_screen(address: &mut String, message: &str) -> Option<JoinAction> {
+fn address_character(character: char) -> Option<char> {
+    if character.is_ascii_graphic() {
+        return Some(character);
+    }
+
+    let uppercase = character.is_uppercase();
+    let mapped = match character.to_lowercase().next()? {
+        'й' => 'q',
+        'ц' => 'w',
+        'у' => 'e',
+        'к' => 'r',
+        'е' => 't',
+        'н' => 'y',
+        'г' => 'u',
+        'ш' => 'i',
+        'щ' => 'o',
+        'з' => 'p',
+        'х' => '[',
+        'ъ' => ']',
+        'ф' => 'a',
+        'ы' => 's',
+        'в' => 'd',
+        'а' => 'f',
+        'п' => 'g',
+        'р' => 'h',
+        'о' => 'j',
+        'л' => 'k',
+        'д' => 'l',
+        'ж' => ';',
+        'э' => '\'',
+        'я' => 'z',
+        'ч' => 'x',
+        'с' => 'c',
+        'м' => 'v',
+        'и' => 'b',
+        'т' => 'n',
+        'ь' => 'm',
+        'б' => ',',
+        'ю' => '.',
+        'ё' => '`',
+        _ => return None,
+    };
+    if !uppercase {
+        return Some(mapped);
+    }
+    Some(match mapped {
+        '[' => '{',
+        ']' => '}',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '`' => '~',
+        letter => letter.to_ascii_uppercase(),
+    })
+}
+
+fn draw_join_screen(address: &mut String, message: &str, focused: &mut bool) -> Option<JoinAction> {
+    let input_x = 270.0;
+    let input_y = 271.0;
+    let input_width = 520.0;
+    let input_height = 40.0;
+    if is_mouse_button_pressed(MouseButton::Left) {
+        let (mouse_x, mouse_y) = mouse_position();
+        *focused = mouse_x >= input_x
+            && mouse_x <= input_x + input_width
+            && mouse_y >= input_y
+            && mouse_y <= input_y + input_height;
+    }
+    if *focused {
+        while let Some(character) = get_char_pressed() {
+            if let Some(character) = address_character(character) {
+                if address.len() < 253 {
+                    address.push(character);
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::Backspace) {
+            address.pop();
+        }
+    }
+
     clear_background(BG);
     draw_text("JOIN A PORTHOLE GAME", 300.0, 160.0, 34.0, TEXT);
     draw_text(
@@ -1066,7 +1147,14 @@ fn draw_join_screen(address: &mut String, message: &str) -> Option<JoinAction> {
         MUTED,
     );
     draw_rectangle(250.0, 255.0, 560.0, 72.0, PANEL);
-    draw_rectangle_lines(270.0, 271.0, 520.0, 40.0, 1.5, ACCENT);
+    draw_rectangle_lines(
+        input_x,
+        input_y,
+        input_width,
+        input_height,
+        1.5,
+        if *focused { ACCENT } else { MUTED },
+    );
     let display = if address.is_empty() {
         "host:port"
     } else {
@@ -1079,13 +1167,16 @@ fn draw_join_screen(address: &mut String, message: &str) -> Option<JoinAction> {
         20.0,
         if address.is_empty() { MUTED } else { TEXT },
     );
-    while let Some(character) = get_char_pressed() {
-        if character.is_ascii_graphic() && address.len() < 253 {
-            address.push(character);
-        }
-    }
-    if is_key_pressed(KeyCode::Backspace) {
-        address.pop();
+    if *focused && (get_time() * 2.0) as i32 % 2 == 0 {
+        let text_width = measure_text(display, None, 20, 1.0).width;
+        draw_line(
+            284.0 + text_width + 2.0,
+            279.0,
+            284.0 + text_width + 2.0,
+            307.0,
+            1.2,
+            ACCENT,
+        );
     }
     draw_text(
         "Example: porthole-host.example:7777",
@@ -1364,6 +1455,7 @@ async fn main() {
     let mut player_side = Side::White;
     let mut join_address = String::new();
     let mut join_message = String::new();
+    let mut join_focused = true;
     let mut network_note = String::new();
     let mut network_connected = false;
     let mut network: Option<NetworkSession> = None;
@@ -1394,6 +1486,7 @@ async fn main() {
                     GameMode::Join => {
                         join_address.clear();
                         join_message.clear();
+                        join_focused = true;
                         screen = Screen::JoinAddress;
                     }
                 }
@@ -1423,7 +1516,9 @@ async fn main() {
         }
 
         if screen == Screen::JoinAddress {
-            if let Some(action) = draw_join_screen(&mut join_address, &join_message) {
+            if let Some(action) =
+                draw_join_screen(&mut join_address, &join_message, &mut join_focused)
+            {
                 match action {
                     JoinAction::Connect if !join_address.trim().is_empty() => {
                         mode = GameMode::Join;
@@ -1765,5 +1860,14 @@ mod tests {
 
         let blocked = RemoteMove { to_y: 4, ..valid };
         assert!(remote_move(&game, blocked).is_none());
+    }
+
+    #[test]
+    fn join_address_accepts_russian_keyboard_layout() {
+        assert_eq!(address_character('ф'), Some('a'));
+        assert_eq!(address_character('Ж'), Some(':'));
+        assert_eq!(address_character('ю'), Some('.'));
+        assert_eq!(address_character('R'), Some('R'));
+        assert_eq!(address_character('中'), None);
     }
 }
