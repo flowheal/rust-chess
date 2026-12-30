@@ -783,6 +783,20 @@ fn choose_bot_move_at(game: &Game, side: Side, depth: u8) -> Option<Move> {
     best_move
 }
 
+fn choose_hint_move(game: &Game, side: Side, difficulty: Difficulty) -> Option<Move> {
+    let suggested = choose_bot_move_at(game, side, difficulty.depth())?;
+    playable_hint(game, suggested)
+}
+
+fn playable_hint(game: &Game, suggested: Move) -> Option<Move> {
+    if suggested.promote.is_some() && suggested.promote != Some(Kind::Queen) {
+        return game.legal_moves().into_iter().find(|mv| {
+            mv.from == suggested.from && mv.to == suggested.to && mv.promote == Some(Kind::Queen)
+        });
+    }
+    Some(suggested)
+}
+
 const BOARD_X: f32 = 42.0;
 const BOARD_Y: f32 = 100.0;
 const CELL: f32 = 78.0;
@@ -1755,6 +1769,7 @@ async fn main() {
             format!("Could not load saved ELO: {error}"),
         ),
     };
+    let mut rating_before_game = rating;
     let mut rating_recorded = false;
     let mut hint = None;
     let mut join_address = String::new();
@@ -1824,6 +1839,7 @@ async fn main() {
                 animation = None;
                 hint = None;
                 rating_recorded = false;
+                rating_before_game = rating;
                 screen = Screen::Game;
             }
             if is_key_pressed(KeyCode::Escape) {
@@ -1990,6 +2006,7 @@ async fn main() {
             animation = None;
             hint = None;
             rating_recorded = false;
+            rating_before_game = rating;
             pending_network_actions.clear();
             if network_connected {
                 send_network_action(
@@ -2011,7 +2028,7 @@ async fn main() {
             hint = if hint.is_some() {
                 None
             } else {
-                choose_bot_move_at(&game, player_side, difficulty.depth())
+                choose_hint_move(&game, player_side, difficulty)
             };
         }
         if animation.is_none()
@@ -2026,6 +2043,14 @@ async fn main() {
             }
             selected = None;
             hint = None;
+            if rating_recorded {
+                rating = rating_before_game;
+                rating_recorded = false;
+                rating_notice = match rating.save() {
+                    Ok(()) => "Last result undone · ELO restored".to_owned(),
+                    Err(error) => format!("Could not restore saved ELO: {error}"),
+                };
+            }
             if network_connected {
                 send_network_action(
                     network.as_ref(),
@@ -2234,6 +2259,27 @@ mod tests {
         rating.record(1000, 0.5);
         assert_eq!(rating.elo, 999);
         assert_eq!(rating.draws, 1);
+    }
+
+    #[test]
+    fn hint_promotion_is_playable_by_the_board_controls() {
+        let mut game = Game::new();
+        game.board[1][0] = None;
+        game.board[6][0] = Some(Piece {
+            side: Side::White,
+            kind: Kind::Pawn,
+        });
+        game.board[7][0] = None;
+        game.turn = Side::White;
+        let underpromotion = Move {
+            from: (0, 6),
+            to: (0, 7),
+            promote: Some(Kind::Knight),
+        };
+        assert_eq!(
+            playable_hint(&game, underpromotion).unwrap().promote,
+            Some(Kind::Queen)
+        );
     }
 
     #[test]

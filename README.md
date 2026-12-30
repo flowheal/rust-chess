@@ -5,7 +5,7 @@ A chess game with a graphical desktop interface and an opponent bot, built in Ru
 ## Features
 
 - Three bot strengths, from a casual opponent to a deeper-search expert
-- Approximate bot ELO ratings and a personal rating that updates and saves after each finished bot game
+- Approximate bot ELO ratings and a personal rating that updates and saves after each finished bot game (a local estimate, not an official online rating)
 - Optional move hints highlighted on the board
 - Detailed hand-drawn 2D piece models (no letter symbols)
 - Smooth animated moves
