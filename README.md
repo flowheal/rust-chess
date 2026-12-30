@@ -1,10 +1,13 @@
 # Rust Chess
 
-A two-player chess game with a graphical desktop interface, built in Rust for Windows and Linux.
+A chess game with a graphical desktop interface and an opponent bot, built in Rust for Windows and Linux.
 
 ## Features
 
-- Click-to-move graphical board with legal-move highlights
+- Choose to play as White or Black against the computer
+- Bot searches ahead and evaluates captures, material, and board position
+- Detailed, hand-drawn chess pieces
+- Click-to-move board with legal-move highlights
 - New game, board flip, and undo controls
 - Legal move validation
 - Check and checkmate detection
@@ -15,7 +18,7 @@ A two-player chess game with a graphical desktop interface, built in Rust for Wi
 
 ## Controls
 
-Click a piece, then click a highlighted destination. Use the buttons to start a new game, flip the board, or undo a move. Keyboard shortcuts: `R` restart, `F` flip, `U` undo, `Esc` quit. Pawns promote to a queen.
+Choose your color when the game starts. Click one of your pieces, then a highlighted destination. Use the buttons to start a new game, flip the board, or undo a turn. Keyboard shortcuts: `R` restart, `F` flip, `U` undo, `Esc` quit. Pawns promote to a queen.
 
 ## Download
 

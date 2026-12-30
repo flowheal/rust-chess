@@ -33,19 +33,6 @@ struct Piece {
     kind: Kind,
 }
 
-impl Piece {
-    fn symbol(self) -> &'static str {
-        match (self.side, self.kind) {
-            (_, Kind::King) => "K",
-            (_, Kind::Queen) => "Q",
-            (_, Kind::Rook) => "R",
-            (_, Kind::Bishop) => "B",
-            (_, Kind::Knight) => "N",
-            (_, Kind::Pawn) => "P",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Move {
     from: (i32, i32),
@@ -511,6 +498,127 @@ impl Game {
     }
 }
 
+fn piece_value(kind: Kind) -> i32 {
+    match kind {
+        Kind::Pawn => 100,
+        Kind::Knight => 320,
+        Kind::Bishop => 330,
+        Kind::Rook => 500,
+        Kind::Queen => 900,
+        Kind::King => 0,
+    }
+}
+
+fn evaluate(game: &Game, perspective: Side) -> i32 {
+    let mut score = 0;
+    for y in 0..8 {
+        for x in 0..8 {
+            if let Some(piece) = game.board[y][x] {
+                let center_distance = (x as i32 - 3).abs() + (y as i32 - 3).abs();
+                let center_bonus = (6 - center_distance).max(0) * 3;
+                let advance_bonus = if piece.kind == Kind::Pawn {
+                    let progress = if piece.side == Side::White {
+                        y as i32
+                    } else {
+                        7 - y as i32
+                    };
+                    progress * 5
+                } else {
+                    0
+                };
+                let value = piece_value(piece.kind) + center_bonus + advance_bonus;
+                score += if piece.side == perspective {
+                    value
+                } else {
+                    -value
+                };
+            }
+        }
+    }
+    score
+}
+
+fn move_order(game: &Game, mv: Move) -> i32 {
+    let attacker = game.piece_at(mv.from.0, mv.from.1).unwrap();
+    let captured = game
+        .piece_at(mv.to.0, mv.to.1)
+        .map(|piece| piece.kind)
+        .or_else(|| (attacker.kind == Kind::Pawn && mv.from.0 != mv.to.0).then_some(Kind::Pawn));
+    let capture_score = captured.map_or(0, |victim| {
+        piece_value(victim) * 10 - piece_value(attacker.kind)
+    });
+    capture_score + mv.promote.map_or(0, piece_value)
+}
+
+fn minimax(game: &Game, depth: u8, mut alpha: i32, mut beta: i32, perspective: Side) -> i32 {
+    let mut moves = game.legal_moves();
+    if moves.is_empty() {
+        if game.in_check(game.turn) {
+            return if game.turn == perspective {
+                -100_000 - depth as i32
+            } else {
+                100_000 + depth as i32
+            };
+        }
+        return 0;
+    }
+    if game.halfmove >= 100 {
+        return 0;
+    }
+    if depth == 0 {
+        return evaluate(game, perspective);
+    }
+
+    moves.sort_by_key(|mv| std::cmp::Reverse(move_order(game, *mv)));
+    if game.turn == perspective {
+        let mut best = i32::MIN;
+        for mv in moves {
+            let mut next = game.clone();
+            next.apply_move(mv);
+            best = best.max(minimax(&next, depth - 1, alpha, beta, perspective));
+            alpha = alpha.max(best);
+            if beta <= alpha {
+                break;
+            }
+        }
+        best
+    } else {
+        let mut best = i32::MAX;
+        for mv in moves {
+            let mut next = game.clone();
+            next.apply_move(mv);
+            best = best.min(minimax(&next, depth - 1, alpha, beta, perspective));
+            beta = beta.min(best);
+            if beta <= alpha {
+                break;
+            }
+        }
+        best
+    }
+}
+
+fn choose_bot_move(game: &Game, side: Side) -> Option<Move> {
+    if game.turn != side {
+        return None;
+    }
+    let mut moves = game.legal_moves();
+    moves.sort_by_key(|mv| std::cmp::Reverse(move_order(game, *mv)));
+    let mut best_move = None;
+    let mut best_score = i32::MIN;
+    let mut alpha = i32::MIN;
+    for mv in moves {
+        let mut next = game.clone();
+        next.apply_move(mv);
+        let score = minimax(&next, 2, alpha, i32::MAX, side);
+        if score > best_score {
+            best_score = score;
+            best_move = Some(mv);
+        }
+        alpha = alpha.max(best_score);
+    }
+    best_move
+}
+
 const BOARD_X: f32 = 42.0;
 const BOARD_Y: f32 = 100.0;
 const CELL: f32 = 78.0;
@@ -604,7 +712,255 @@ fn game_status(game: &Game) -> (String, bool) {
     }
 }
 
-fn draw_game(game: &Game, selected: Option<(i32, i32)>, last_move: Option<Move>, flipped: bool) {
+fn draw_piece(piece: Piece, x: f32, y: f32) {
+    let (body, trim, shade) = match piece.side {
+        Side::White => (
+            Color::new(0.94, 0.88, 0.72, 1.0),
+            Color::new(0.48, 0.35, 0.21, 1.0),
+            Color::new(1.0, 0.97, 0.88, 1.0),
+        ),
+        Side::Black => (
+            Color::new(0.16, 0.22, 0.28, 1.0),
+            Color::new(0.70, 0.73, 0.66, 1.0),
+            Color::new(0.27, 0.34, 0.39, 1.0),
+        ),
+    };
+
+    draw_ellipse(
+        x,
+        y + 22.0,
+        29.0,
+        8.0,
+        0.0,
+        Color::new(0.02, 0.03, 0.04, 0.38),
+    );
+    draw_ellipse(x, y + 19.0, 27.0, 7.0, 0.0, trim);
+    draw_ellipse(x, y + 17.0, 23.0, 5.0, 0.0, body);
+    draw_rectangle(x - 13.0, y + 9.0, 26.0, 7.0, body);
+    draw_line(x - 12.0, y + 9.0, x + 12.0, y + 9.0, 1.5, trim);
+    draw_line(x - 19.0, y + 20.0, x + 19.0, y + 20.0, 1.2, shade);
+
+    match piece.kind {
+        Kind::Pawn => {
+            draw_triangle(
+                vec2(x - 13.0, y + 11.0),
+                vec2(x + 13.0, y + 11.0),
+                vec2(x, y - 5.0),
+                body,
+            );
+            draw_triangle_lines(
+                vec2(x - 13.0, y + 11.0),
+                vec2(x + 13.0, y + 11.0),
+                vec2(x, y - 5.0),
+                1.3,
+                trim,
+            );
+            draw_circle(x, y - 12.0, 8.5, trim);
+            draw_circle(x - 1.5, y - 13.5, 6.5, body);
+            draw_circle(x - 3.0, y - 16.0, 2.0, shade);
+        }
+        Kind::Rook => {
+            draw_rectangle(x - 12.0, y - 13.0, 24.0, 23.0, body);
+            draw_rectangle_lines(x - 12.0, y - 13.0, 24.0, 23.0, 1.4, trim);
+            draw_rectangle(x - 16.0, y - 20.0, 9.0, 9.0, body);
+            draw_rectangle(x - 4.5, y - 20.0, 9.0, 9.0, body);
+            draw_rectangle(x + 7.0, y - 20.0, 9.0, 9.0, body);
+            draw_line(x - 12.0, y - 10.0, x + 12.0, y - 10.0, 1.3, trim);
+            draw_line(x - 7.0, y - 5.0, x - 7.0, y + 7.0, 1.0, shade);
+            draw_line(x, y - 5.0, x, y + 7.0, 1.0, shade);
+            draw_line(x + 7.0, y - 5.0, x + 7.0, y + 7.0, 1.0, shade);
+        }
+        Kind::Knight => {
+            draw_triangle(
+                vec2(x - 14.0, y + 11.0),
+                vec2(x + 14.0, y + 11.0),
+                vec2(x + 2.0, y - 15.0),
+                body,
+            );
+            draw_triangle_lines(
+                vec2(x - 14.0, y + 11.0),
+                vec2(x + 14.0, y + 11.0),
+                vec2(x + 2.0, y - 15.0),
+                1.3,
+                trim,
+            );
+            draw_triangle(
+                vec2(x - 1.0, y - 10.0),
+                vec2(x + 14.0, y - 9.0),
+                vec2(x + 8.0, y - 20.0),
+                body,
+            );
+            draw_triangle(
+                vec2(x + 8.0, y - 15.0),
+                vec2(x + 19.0, y - 8.0),
+                vec2(x + 8.0, y - 6.0),
+                body,
+            );
+            draw_triangle(
+                vec2(x - 1.0, y - 10.0),
+                vec2(x + 8.0, y - 20.0),
+                vec2(x - 6.0, y - 14.0),
+                shade,
+            );
+            draw_circle(x + 8.0, y - 11.0, 1.8, trim);
+            draw_line(x + 9.0, y - 5.0, x + 15.0, y - 5.0, 1.0, trim);
+        }
+        Kind::Bishop => {
+            draw_triangle(
+                vec2(x - 13.0, y + 11.0),
+                vec2(x + 13.0, y + 11.0),
+                vec2(x, y - 19.0),
+                body,
+            );
+            draw_triangle_lines(
+                vec2(x - 13.0, y + 11.0),
+                vec2(x + 13.0, y + 11.0),
+                vec2(x, y - 19.0),
+                1.4,
+                trim,
+            );
+            draw_circle(x, y - 18.0, 4.3, trim);
+            draw_line(x - 5.5, y - 8.0, x + 5.0, y + 3.0, 2.0, shade);
+            draw_line(x - 1.5, y - 10.0, x + 4.0, y - 4.0, 1.0, trim);
+        }
+        Kind::Queen => {
+            draw_triangle(
+                vec2(x - 16.0, y + 11.0),
+                vec2(x + 16.0, y + 11.0),
+                vec2(x, y - 11.0),
+                body,
+            );
+            draw_triangle_lines(
+                vec2(x - 16.0, y + 11.0),
+                vec2(x + 16.0, y + 11.0),
+                vec2(x, y - 11.0),
+                1.4,
+                trim,
+            );
+            draw_rectangle(x - 13.0, y - 14.0, 26.0, 5.0, trim);
+            draw_triangle(
+                vec2(x - 13.0, y - 13.0),
+                vec2(x - 6.0, y - 13.0),
+                vec2(x - 10.0, y - 22.0),
+                body,
+            );
+            draw_triangle(
+                vec2(x - 3.5, y - 13.0),
+                vec2(x + 3.5, y - 13.0),
+                vec2(x, y - 24.0),
+                body,
+            );
+            draw_triangle(
+                vec2(x + 6.0, y - 13.0),
+                vec2(x + 13.0, y - 13.0),
+                vec2(x + 10.0, y - 22.0),
+                body,
+            );
+            draw_circle(x - 10.0, y - 22.0, 2.7, trim);
+            draw_circle(x, y - 24.0, 2.9, trim);
+            draw_circle(x + 10.0, y - 22.0, 2.7, trim);
+        }
+        Kind::King => {
+            draw_triangle(
+                vec2(x - 14.0, y + 11.0),
+                vec2(x + 14.0, y + 11.0),
+                vec2(x, y - 12.0),
+                body,
+            );
+            draw_triangle_lines(
+                vec2(x - 14.0, y + 11.0),
+                vec2(x + 14.0, y + 11.0),
+                vec2(x, y - 12.0),
+                1.4,
+                trim,
+            );
+            draw_rectangle(x - 11.0, y - 16.0, 22.0, 5.0, trim);
+            draw_rectangle(x - 2.2, y - 27.0, 4.4, 17.0, body);
+            draw_rectangle(x - 8.0, y - 23.0, 16.0, 4.0, body);
+            draw_line(x, y - 25.0, x, y - 11.0, 1.0, trim);
+        }
+    }
+}
+
+fn match_status(game: &Game, player_side: Side) -> (String, bool) {
+    let (status, ended) = game_status(game);
+    if ended {
+        if status.starts_with("Checkmate") {
+            let winner = if game.turn == player_side {
+                "Bot wins"
+            } else {
+                "You win"
+            };
+            (winner.to_owned(), true)
+        } else {
+            ("Draw".to_owned(), true)
+        }
+    } else if game.in_check(game.turn) {
+        if game.turn == player_side {
+            ("Your king is in check".to_owned(), false)
+        } else {
+            ("Bot is in check".to_owned(), false)
+        }
+    } else if game.turn == player_side {
+        ("Your move".to_owned(), false)
+    } else {
+        ("Bot is thinking…".to_owned(), false)
+    }
+}
+
+fn draw_side_selection() -> Option<Side> {
+    clear_background(BG);
+    draw_text("RUST CHESS", 350.0, 115.0, 44.0, TEXT);
+    draw_text(
+        "Choose your side. The computer will play the other color.",
+        278.0,
+        154.0,
+        19.0,
+        MUTED,
+    );
+    draw_rectangle(210.0, 210.0, 640.0, 330.0, PANEL);
+    draw_text("YOUR SIDE", 460.0, 253.0, 17.0, ACCENT);
+    draw_piece(
+        Piece {
+            side: Side::White,
+            kind: Kind::King,
+        },
+        400.0,
+        337.0,
+    );
+    draw_piece(
+        Piece {
+            side: Side::Black,
+            kind: Kind::King,
+        },
+        660.0,
+        337.0,
+    );
+    draw_text("WHITE", 365.0, 399.0, 18.0, TEXT);
+    draw_text("BLACK", 625.0, 399.0, 18.0, TEXT);
+    if draw_button("PLAY AS WHITE", 280.0, 445.0, 230.0, 54.0, true) {
+        return Some(Side::White);
+    }
+    if draw_button("PLAY AS BLACK", 550.0, 445.0, 230.0, 54.0, true) {
+        return Some(Side::Black);
+    }
+    draw_text(
+        "The bot thinks ahead and looks for safe captures.",
+        344.0,
+        600.0,
+        17.0,
+        MUTED,
+    );
+    None
+}
+
+fn draw_game(
+    game: &Game,
+    selected: Option<(i32, i32)>,
+    last_move: Option<Move>,
+    flipped: bool,
+    player_side: Side,
+) {
     clear_background(BG);
     draw_text("RUST CHESS", 42.0, 52.0, 32.0, TEXT);
     draw_text("A quiet game of strategy", 235.0, 50.0, 17.0, MUTED);
@@ -617,7 +973,7 @@ fn draw_game(game: &Game, selected: Option<(i32, i32)>, last_move: Option<Move>,
         Color::new(0.22, 0.27, 0.34, 1.0),
     );
 
-    let (status, _) = game_status(game);
+    let (status, _) = match_status(game, player_side);
     draw_text(
         &status,
         BOARD_X,
@@ -688,29 +1044,7 @@ fn draw_game(game: &Game, selected: Option<(i32, i32)>, last_move: Option<Move>,
                 }
             }
             if let Some(piece) = game.piece_at(x, y) {
-                let center_x = px + CELL / 2.0;
-                let center_y = py + CELL / 2.0;
-                let fill = if piece.side == Side::White {
-                    Color::new(0.95, 0.94, 0.87, 1.0)
-                } else {
-                    Color::new(0.12, 0.17, 0.20, 1.0)
-                };
-                let ink = if piece.side == Side::White {
-                    Color::new(0.16, 0.22, 0.22, 1.0)
-                } else {
-                    Color::new(0.91, 0.94, 0.91, 1.0)
-                };
-                draw_circle(center_x, center_y, 27.0, Color::new(0.04, 0.06, 0.08, 0.24));
-                draw_circle(center_x, center_y - 2.0, 25.0, fill);
-                let symbol = piece.symbol();
-                let dims = measure_text(symbol, None, 30, 1.0);
-                draw_text(
-                    symbol,
-                    center_x - dims.width / 2.0,
-                    center_y + dims.height / 2.7,
-                    30.0,
-                    ink,
-                );
+                draw_piece(piece, px + CELL / 2.0, py + CELL / 2.0);
             }
         }
     }
@@ -741,7 +1075,7 @@ fn draw_game(game: &Game, selected: Option<(i32, i32)>, last_move: Option<Move>,
     draw_text("MATCH", side_x + 24.0, BOARD_Y + 38.0, 15.0, ACCENT);
     draw_text(&status, side_x + 24.0, BOARD_Y + 76.0, 22.0, TEXT);
     draw_text(
-        "Two players · local game",
+        "You vs. computer",
         side_x + 24.0,
         BOARD_Y + 106.0,
         16.0,
@@ -817,10 +1151,37 @@ async fn main() {
     let mut selected = None;
     let mut last_move = None;
     let mut flipped = false;
+    let mut choosing_side = true;
+    let mut player_side = Side::White;
     let mut history: Vec<(Game, Option<Move>)> = Vec::new();
 
     loop {
+        if choosing_side {
+            if let Some(side) = draw_side_selection() {
+                player_side = side;
+                choosing_side = false;
+                game = Game::new();
+                selected = None;
+                last_move = None;
+                history.clear();
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                break;
+            }
+            next_frame().await;
+            continue;
+        }
+
         let (_, ended) = game_status(&game);
+        if !ended && game.turn != player_side {
+            if let Some(mv) = choose_bot_move(&game, game.turn) {
+                history.push((game.clone(), last_move));
+                game.apply_move(mv);
+                last_move = Some(mv);
+                selected = None;
+            }
+        }
+
         let side_x = BOARD_X + BOARD_SIZE + 42.0;
         let controls_y = BOARD_Y + 330.0;
         let new_game_clicked = button_clicked(side_x + 24.0, controls_y, 266.0, 44.0);
@@ -836,8 +1197,12 @@ async fn main() {
         if flip_clicked || is_key_pressed(KeyCode::F) {
             flipped = !flipped;
         }
-        if (undo_clicked || is_key_pressed(KeyCode::U)) && !history.is_empty() {
-            (game, last_move) = history.pop().unwrap();
+        if (undo_clicked || is_key_pressed(KeyCode::U)) && history.len() >= 2 {
+            for _ in 0..2 {
+                if let Some(previous) = history.pop() {
+                    (game, last_move) = previous;
+                }
+            }
             selected = None;
         }
 
@@ -845,7 +1210,7 @@ async fn main() {
             break;
         }
 
-        if !ended && is_mouse_button_pressed(MouseButton::Left) {
+        if !ended && game.turn == player_side && is_mouse_button_pressed(MouseButton::Left) {
             let (mx, my) = mouse_position();
             if let Some(square) = square_at(mx, my, flipped) {
                 if let Some(from) = selected {
@@ -876,7 +1241,7 @@ async fn main() {
             }
         }
 
-        draw_game(&game, selected, last_move, flipped);
+        draw_game(&game, selected, last_move, flipped, player_side);
         next_frame().await;
     }
 }
@@ -954,5 +1319,16 @@ mod tests {
             .legal_moves()
             .iter()
             .any(|mv| { mv.from == (0, 6) && mv.to == (0, 7) && mv.promote == Some(Kind::Queen) }));
+    }
+
+    #[test]
+    fn bot_chooses_a_legal_move_for_either_color() {
+        let mut game = Game::new();
+        let white_move = choose_bot_move(&game, Side::White).unwrap();
+        assert!(game.legal_moves().contains(&white_move));
+
+        game.apply_move(white_move);
+        let black_move = choose_bot_move(&game, Side::Black).unwrap();
+        assert!(game.legal_moves().contains(&black_move));
     }
 }
