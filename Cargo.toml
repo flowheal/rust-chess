@@ -1,0 +1,9 @@
+[package]
+name = "rust-chess"
+version = "1.0.0"
+edition = "2021"
+description = "A complete terminal chess game written in Rust"
+
+[[bin]]
+name = "rust-chess"
+path = "src/main.rs"
