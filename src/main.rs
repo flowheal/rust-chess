@@ -1,6 +1,10 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use macroquad::prelude::*;
+mod network;
+
+use network::{Event as NetworkEvent, PeerAction, RemoteMove, Session as NetworkSession, PORT};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
@@ -38,6 +42,13 @@ struct Move {
     from: (i32, i32),
     to: (i32, i32),
     promote: Option<Kind>,
+}
+
+#[derive(Clone, Copy)]
+struct MoveAnimation {
+    piece: Piece,
+    mv: Move,
+    started_at: f64,
 }
 
 #[derive(Clone)]
@@ -511,9 +522,9 @@ fn piece_value(kind: Kind) -> i32 {
 
 fn evaluate(game: &Game, perspective: Side) -> i32 {
     let mut score = 0;
-    for y in 0..8 {
-        for x in 0..8 {
-            if let Some(piece) = game.board[y][x] {
+    for (y, row) in game.board.iter().enumerate() {
+        for (x, piece) in row.iter().enumerate() {
+            if let Some(piece) = piece {
                 let center_distance = (x as i32 - 3).abs() + (y as i32 - 3).abs();
                 let center_bonus = (6 - center_distance).max(0) * 3;
                 let advance_bonus = if piece.kind == Kind::Pawn {
@@ -623,6 +634,7 @@ const BOARD_X: f32 = 42.0;
 const BOARD_Y: f32 = 100.0;
 const CELL: f32 = 78.0;
 const BOARD_SIZE: f32 = CELL * 8.0;
+const MOVE_ANIMATION_SECONDS: f64 = 0.24;
 
 const BG: Color = Color::new(0.055, 0.075, 0.11, 1.0);
 const PANEL: Color = Color::new(0.09, 0.12, 0.17, 1.0);
@@ -900,6 +912,58 @@ fn match_status(game: &Game, player_side: Side) -> (String, bool) {
     }
 }
 
+fn make_animation(game: &Game, mv: Move) -> MoveAnimation {
+    let piece = game.piece_at(mv.from.0, mv.from.1).unwrap();
+    let piece = if piece.kind == Kind::Pawn && (mv.to.1 == 0 || mv.to.1 == 7) {
+        Piece {
+            side: piece.side,
+            kind: mv.promote.unwrap_or(Kind::Queen),
+        }
+    } else {
+        piece
+    };
+    MoveAnimation {
+        piece,
+        mv,
+        started_at: get_time(),
+    }
+}
+
+fn animation_progress(animation: MoveAnimation) -> f64 {
+    ((get_time() - animation.started_at) / MOVE_ANIMATION_SECONDS).clamp(0.0, 1.0)
+}
+
+fn remote_move(game: &Game, remote: RemoteMove) -> Option<Move> {
+    let promotion = match remote.promotion {
+        Some('q') => Some(Kind::Queen),
+        Some('r') => Some(Kind::Rook),
+        Some('b') => Some(Kind::Bishop),
+        Some('n') => Some(Kind::Knight),
+        _ => None,
+    };
+    game.legal_moves().into_iter().find(|mv| {
+        mv.from == (remote.from_x as i32, remote.from_y as i32)
+            && mv.to == (remote.to_x as i32, remote.to_y as i32)
+            && (mv.promote == promotion || (mv.promote.is_none() && promotion.is_none()))
+    })
+}
+
+fn network_move(mv: Move) -> RemoteMove {
+    RemoteMove {
+        from_x: mv.from.0 as u8,
+        from_y: mv.from.1 as u8,
+        to_x: mv.to.0 as u8,
+        to_y: mv.to.1 as u8,
+        promotion: mv.promote.map(|kind| match kind {
+            Kind::Queen => 'q',
+            Kind::Rook => 'r',
+            Kind::Bishop => 'b',
+            Kind::Knight => 'n',
+            _ => '-',
+        }),
+    }
+}
+
 fn draw_side_selection() -> Option<Side> {
     clear_background(BG);
     draw_text("RUST CHESS", 350.0, 115.0, 44.0, TEXT);
@@ -946,13 +1010,128 @@ fn draw_side_selection() -> Option<Side> {
     None
 }
 
-fn draw_game(
-    game: &Game,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GameMode {
+    Bot,
+    Host,
+    Join,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Mode,
+    BotSide,
+    JoinAddress,
+    Game,
+}
+
+fn draw_mode_selection() -> Option<GameMode> {
+    clear_background(BG);
+    draw_text("RUST CHESS", 350.0, 112.0, 44.0, TEXT);
+    draw_text("Pick a game mode", 425.0, 151.0, 19.0, MUTED);
+    draw_rectangle(300.0, 205.0, 460.0, 372.0, PANEL);
+    if draw_button("PLAY AGAINST BOT", 355.0, 245.0, 350.0, 58.0, true) {
+        return Some(GameMode::Bot);
+    }
+    if draw_button("HOST WITH PORTHOLE", 355.0, 330.0, 350.0, 58.0, false) {
+        return Some(GameMode::Host);
+    }
+    if draw_button("JOIN WITH PORTHOLE", 355.0, 415.0, 350.0, 58.0, false) {
+        return Some(GameMode::Join);
+    }
+    draw_text(
+        "For online games, Porthole forwards TCP port 7777.",
+        338.0,
+        530.0,
+        16.0,
+        MUTED,
+    );
+    None
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JoinAction {
+    Connect,
+    Back,
+}
+
+fn draw_join_screen(address: &mut String, message: &str) -> Option<JoinAction> {
+    clear_background(BG);
+    draw_text("JOIN A PORTHOLE GAME", 300.0, 160.0, 34.0, TEXT);
+    draw_text(
+        "Join the host's Porthole lobby first, then enter its TCP address.",
+        290.0,
+        205.0,
+        18.0,
+        MUTED,
+    );
+    draw_rectangle(250.0, 255.0, 560.0, 72.0, PANEL);
+    draw_rectangle_lines(270.0, 271.0, 520.0, 40.0, 1.5, ACCENT);
+    let display = if address.is_empty() {
+        "host:port"
+    } else {
+        address.as_str()
+    };
+    draw_text(
+        display,
+        284.0,
+        299.0,
+        20.0,
+        if address.is_empty() { MUTED } else { TEXT },
+    );
+    while let Some(character) = get_char_pressed() {
+        if character.is_ascii_graphic() && address.len() < 253 {
+            address.push(character);
+        }
+    }
+    if is_key_pressed(KeyCode::Backspace) {
+        address.pop();
+    }
+    draw_text(
+        "Example: porthole-host.example:7777",
+        280.0,
+        365.0,
+        16.0,
+        MUTED,
+    );
+    draw_text(
+        message,
+        280.0,
+        410.0,
+        16.0,
+        Color::new(0.98, 0.58, 0.43, 1.0),
+    );
+    if draw_button("CONNECT", 520.0, 470.0, 205.0, 52.0, true) || is_key_pressed(KeyCode::Enter) {
+        return Some(JoinAction::Connect);
+    }
+    if draw_button("BACK", 285.0, 470.0, 205.0, 52.0, false) {
+        return Some(JoinAction::Back);
+    }
+    None
+}
+
+struct GameView<'a> {
     selected: Option<(i32, i32)>,
     last_move: Option<Move>,
     flipped: bool,
     player_side: Side,
-) {
+    mode: GameMode,
+    connected: bool,
+    network_note: &'a str,
+    animation: Option<MoveAnimation>,
+}
+
+fn draw_game(game: &Game, view: GameView<'_>) {
+    let GameView {
+        selected,
+        last_move,
+        flipped,
+        player_side,
+        mode,
+        connected,
+        network_note,
+        animation,
+    } = view;
     clear_background(BG);
     draw_text("RUST CHESS", 42.0, 52.0, 32.0, TEXT);
     draw_text("A quiet game of strategy", 235.0, 50.0, 17.0, MUTED);
@@ -965,7 +1144,18 @@ fn draw_game(
         Color::new(0.22, 0.27, 0.34, 1.0),
     );
 
-    let (status, _) = match_status(game, player_side);
+    let (mut status, _) = match_status(game, player_side);
+    if mode != GameMode::Bot {
+        if !connected {
+            status = if mode == GameMode::Host {
+                format!("Waiting on TCP port {PORT}")
+            } else {
+                "Connecting to host".to_owned()
+            };
+        } else if game.turn != player_side {
+            status = "Opponent's move".to_owned();
+        }
+    }
     draw_text(
         &status,
         BOARD_X,
@@ -1035,9 +1225,27 @@ fn draw_game(
                     );
                 }
             }
-            if let Some(piece) = game.piece_at(x, y) {
-                draw_piece(piece, px + CELL / 2.0, py + CELL / 2.0);
+            let is_animation_destination = animation.is_some_and(|animation| {
+                animation.mv.to == (x, y) && animation_progress(animation) < 1.0
+            });
+            if !is_animation_destination {
+                if let Some(piece) = game.piece_at(x, y) {
+                    draw_piece(piece, px + CELL / 2.0, py + CELL / 2.0);
+                }
             }
+        }
+    }
+
+    if let Some(animation) = animation {
+        let progress = animation_progress(animation);
+        if progress < 1.0 {
+            let eased = progress * progress * (3.0 - 2.0 * progress);
+            let (from_x, from_y) =
+                board_position(animation.mv.from.0, animation.mv.from.1, flipped);
+            let (to_x, to_y) = board_position(animation.mv.to.0, animation.mv.to.1, flipped);
+            let x = from_x + (to_x - from_x) * eased as f32 + CELL / 2.0;
+            let y = from_y + (to_y - from_y) * eased as f32 + CELL / 2.0;
+            draw_piece(animation.piece, x, y);
         }
     }
 
@@ -1067,7 +1275,11 @@ fn draw_game(
     draw_text("MATCH", side_x + 24.0, BOARD_Y + 38.0, 15.0, ACCENT);
     draw_text(&status, side_x + 24.0, BOARD_Y + 76.0, 22.0, TEXT);
     draw_text(
-        "You vs. computer",
+        if mode == GameMode::Bot {
+            "You vs. computer"
+        } else {
+            "You vs. Porthole player"
+        },
         side_x + 24.0,
         BOARD_Y + 106.0,
         16.0,
@@ -1104,7 +1316,11 @@ fn draw_game(
         MUTED,
     );
     draw_text(
-        "Pawn promotion defaults to queen.",
+        if mode == GameMode::Bot {
+            "Pawn promotion defaults to queen."
+        } else {
+            network_note
+        },
         side_x + 24.0,
         BOARD_Y + 290.0,
         14.0,
@@ -1143,19 +1359,44 @@ async fn main() {
     let mut selected = None;
     let mut last_move = None;
     let mut flipped = false;
-    let mut choosing_side = true;
+    let mut screen = Screen::Mode;
+    let mut mode = GameMode::Bot;
     let mut player_side = Side::White;
+    let mut join_address = String::new();
+    let mut join_message = String::new();
+    let mut network_note = String::new();
+    let mut network_connected = false;
+    let mut network: Option<NetworkSession> = None;
+    let mut animation = None;
+    let mut pending_network_actions = VecDeque::new();
     let mut history: Vec<(Game, Option<Move>)> = Vec::new();
 
     loop {
-        if choosing_side {
-            if let Some(side) = draw_side_selection() {
-                player_side = side;
-                choosing_side = false;
+        if screen == Screen::Mode {
+            if let Some(selected_mode) = draw_mode_selection() {
+                mode = selected_mode;
                 game = Game::new();
                 selected = None;
                 last_move = None;
                 history.clear();
+                animation = None;
+                pending_network_actions.clear();
+                network_connected = false;
+                network_note.clear();
+                match mode {
+                    GameMode::Bot => screen = Screen::BotSide,
+                    GameMode::Host => {
+                        player_side = Side::White;
+                        network = Some(NetworkSession::host());
+                        network_note = "Starting local listener...".to_owned();
+                        screen = Screen::Game;
+                    }
+                    GameMode::Join => {
+                        join_address.clear();
+                        join_message.clear();
+                        screen = Screen::JoinAddress;
+                    }
+                }
             }
             if is_key_pressed(KeyCode::Escape) {
                 break;
@@ -1164,10 +1405,133 @@ async fn main() {
             continue;
         }
 
+        if screen == Screen::BotSide {
+            if let Some(side) = draw_side_selection() {
+                player_side = side;
+                game = Game::new();
+                selected = None;
+                last_move = None;
+                history.clear();
+                animation = None;
+                screen = Screen::Game;
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                screen = Screen::Mode;
+            }
+            next_frame().await;
+            continue;
+        }
+
+        if screen == Screen::JoinAddress {
+            if let Some(action) = draw_join_screen(&mut join_address, &join_message) {
+                match action {
+                    JoinAction::Connect if !join_address.trim().is_empty() => {
+                        mode = GameMode::Join;
+                        player_side = Side::Black;
+                        game = Game::new();
+                        network = Some(NetworkSession::join(join_address.trim().to_owned()));
+                        network_note = "Connecting through Porthole...".to_owned();
+                        network_connected = false;
+                        history.clear();
+                        last_move = None;
+                        animation = None;
+                        pending_network_actions.clear();
+                        screen = Screen::Game;
+                    }
+                    JoinAction::Connect => {
+                        join_message = "Enter a host address and port.".to_owned()
+                    }
+                    JoinAction::Back => screen = Screen::Mode,
+                }
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                screen = Screen::Mode;
+            }
+            next_frame().await;
+            continue;
+        }
+
+        if animation
+            .is_some_and(|move_animation: MoveAnimation| animation_progress(move_animation) >= 1.0)
+        {
+            animation = None;
+        }
+
+        let mut join_failed = false;
+        if let Some(session) = &network {
+            while let Ok(event) = session.events.try_recv() {
+                match event {
+                    NetworkEvent::Listening => network_note = format!("Porthole lobby: TCP {PORT}"),
+                    NetworkEvent::Connected => {
+                        network_connected = true;
+                        network_note = "Porthole player connected".to_owned();
+                    }
+                    NetworkEvent::Action(action) => pending_network_actions.push_back(action),
+                    NetworkEvent::Disconnected => {
+                        network_connected = false;
+                        network_note = "Opponent disconnected".to_owned();
+                    }
+                    NetworkEvent::Error(message) => {
+                        if mode == GameMode::Join && !network_connected {
+                            join_message = message;
+                            join_failed = true;
+                        } else {
+                            network_note = message;
+                        }
+                    }
+                }
+            }
+        }
+        if join_failed {
+            network = None;
+            network_note.clear();
+            screen = Screen::JoinAddress;
+            next_frame().await;
+            continue;
+        }
+
+        if animation.is_none() {
+            if let Some(action) = pending_network_actions.pop_front() {
+                match action {
+                    PeerAction::Move(remote) if network_connected && game.turn != player_side => {
+                        if let Some(mv) = remote_move(&game, remote) {
+                            history.push((game.clone(), last_move));
+                            animation = Some(make_animation(&game, mv));
+                            game.apply_move(mv);
+                            last_move = Some(mv);
+                            selected = None;
+                        } else {
+                            network_note = "Opponent sent an illegal move".to_owned();
+                        }
+                    }
+                    PeerAction::Move(_) => {
+                        network_note = "Opponent moved out of turn".to_owned();
+                    }
+                    PeerAction::NewGame if network_connected => {
+                        game = Game::new();
+                        history.clear();
+                        selected = None;
+                        last_move = None;
+                        animation = None;
+                    }
+                    PeerAction::Undo if network_connected && history.len() >= 2 => {
+                        for _ in 0..2 {
+                            if let Some(previous) = history.pop() {
+                                (game, last_move) = previous;
+                            }
+                        }
+                        selected = None;
+                    }
+                    PeerAction::NewGame | PeerAction::Undo => {}
+                }
+            }
+        }
+
         let (_, ended) = game_status(&game);
-        if !ended && game.turn != player_side {
+        if mode == GameMode::Bot && animation.is_none() && !ended && game.turn != player_side {
             if let Some(mv) = choose_bot_move(&game, game.turn) {
                 history.push((game.clone(), last_move));
+                animation = Some(make_animation(&game, mv));
                 game.apply_move(mv);
                 last_move = Some(mv);
                 selected = None;
@@ -1185,24 +1549,52 @@ async fn main() {
             selected = None;
             last_move = None;
             history.clear();
+            animation = None;
+            pending_network_actions.clear();
+            if network_connected {
+                send_network_action(
+                    network.as_ref(),
+                    PeerAction::NewGame,
+                    &mut network_connected,
+                    &mut network_note,
+                );
+            }
         }
         if flip_clicked || is_key_pressed(KeyCode::F) {
             flipped = !flipped;
         }
-        if (undo_clicked || is_key_pressed(KeyCode::U)) && history.len() >= 2 {
+        if animation.is_none()
+            && pending_network_actions.is_empty()
+            && (undo_clicked || is_key_pressed(KeyCode::U))
+            && history.len() >= 2
+        {
             for _ in 0..2 {
                 if let Some(previous) = history.pop() {
                     (game, last_move) = previous;
                 }
             }
             selected = None;
+            if network_connected {
+                send_network_action(
+                    network.as_ref(),
+                    PeerAction::Undo,
+                    &mut network_connected,
+                    &mut network_note,
+                );
+            }
         }
 
         if is_key_pressed(KeyCode::Escape) {
             break;
         }
 
-        if !ended && game.turn == player_side && is_mouse_button_pressed(MouseButton::Left) {
+        if animation.is_none()
+            && pending_network_actions.is_empty()
+            && (mode == GameMode::Bot || network_connected)
+            && !ended
+            && game.turn == player_side
+            && is_mouse_button_pressed(MouseButton::Left)
+        {
             let (mx, my) = mouse_position();
             if let Some(square) = square_at(mx, my, flipped) {
                 if let Some(from) = selected {
@@ -1213,9 +1605,18 @@ async fn main() {
                     });
                     if let Some(mv) = mv {
                         history.push((game.clone(), last_move));
+                        animation = Some(make_animation(&game, mv));
                         game.apply_move(mv);
                         last_move = Some(mv);
                         selected = None;
+                        if network_connected {
+                            send_network_action(
+                                network.as_ref(),
+                                PeerAction::Move(network_move(mv)),
+                                &mut network_connected,
+                                &mut network_note,
+                            );
+                        }
                     } else if game
                         .piece_at(square.0, square.1)
                         .is_some_and(|p| p.side == game.turn)
@@ -1233,7 +1634,19 @@ async fn main() {
             }
         }
 
-        draw_game(&game, selected, last_move, flipped, player_side);
+        draw_game(
+            &game,
+            GameView {
+                selected,
+                last_move,
+                flipped,
+                player_side,
+                mode,
+                connected: network_connected,
+                network_note: &network_note,
+                animation,
+            },
+        );
         next_frame().await;
     }
 }
@@ -1255,6 +1668,20 @@ fn button_clicked(x: f32, y: f32, width: f32, height: f32) -> bool {
         && my >= y
         && my <= y + height
         && is_mouse_button_pressed(MouseButton::Left)
+}
+
+fn send_network_action(
+    session: Option<&NetworkSession>,
+    action: PeerAction,
+    connected: &mut bool,
+    note: &mut String,
+) {
+    if let Some(session) = session {
+        if let Err(error) = session.send(action) {
+            *note = error;
+            *connected = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1322,5 +1749,21 @@ mod tests {
         game.apply_move(white_move);
         let black_move = choose_bot_move(&game, Side::Black).unwrap();
         assert!(game.legal_moves().contains(&black_move));
+    }
+
+    #[test]
+    fn remote_move_is_checked_against_legal_moves() {
+        let game = Game::new();
+        let valid = RemoteMove {
+            from_x: 4,
+            from_y: 1,
+            to_x: 4,
+            to_y: 3,
+            promotion: None,
+        };
+        assert!(remote_move(&game, valid).is_some());
+
+        let blocked = RemoteMove { to_y: 4, ..valid };
+        assert!(remote_move(&game, blocked).is_none());
     }
 }
